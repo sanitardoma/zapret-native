@@ -13,7 +13,6 @@ from .blackbox import BlackBox
 from .checks import run_checks
 from .config import Config, ConfigStore
 from .engine import ZapretEngine, is_admin
-from .health import ConfigHistory
 from .health import ConfigHistory, health_breakdown, health_label, health_score
 from .hotkeys import HotkeyManager
 from .journal import Journal
