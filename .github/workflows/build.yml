@@ -14,12 +14,12 @@ jobs:
 
       - name: Build
         shell: powershell
-        run: powershell -ExecutionPolicy Bypass -File .\native-csharp\Build-Native.ps1
+        run: powershell -ExecutionPolicy Bypass -File .\native\Build-Native.ps1
 
       - name: Self-tests
         shell: powershell
         run: |
-          $exe = Join-Path $PWD "native-csharp\bin\ZapretNative.exe"
+          $exe = Join-Path $PWD "native\bin\ZapretNative.exe"
           if (-not (Test-Path -LiteralPath $exe)) { throw "Нет exe после сборки" }
           $failed = @()
           # GUI-приложение: & $exe возвращает управление сразу и не обновляет
@@ -50,11 +50,11 @@ jobs:
         run: |
           python -m pip install --quiet --upgrade pip
           python -m pip install --quiet pytest
-          Push-Location native
+          Push-Location python
           python -m pytest -q
           Pop-Location
       - name: Upload exe
         uses: actions/upload-artifact@v4
         with:
           name: ZapretNative
-          path: native-csharp/bin/ZapretNative.exe
+          path: native/bin/ZapretNative.exe

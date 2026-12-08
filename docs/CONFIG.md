@@ -1,6 +1,6 @@
 # Конфигурация
 
-C#-версия: `native-csharp\bin\config.json`; Python-версия: `%LOCALAPPDATA%\ZapretPy\config.json`, схема `ConfigVersion = 4`.
+C#-версия: `native\bin\config.json`; Python-версия: `%LOCALAPPDATA%\ZapretPy\config.json`, схема `ConfigVersion = 4`.
 Секреты (`LanProxyPasswordEnc`) хранятся в DPAPI; открытый пароль удаляется миграцией.
 
 ## Основные поля

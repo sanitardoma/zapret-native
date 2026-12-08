@@ -76,11 +76,9 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 в корне репозитория.
 ## Две версии
 
-- **[`native/`](native/)** — Python-версия: обход DPI, проверки, автоподбор, Telegram-мост,
-  LAN-прокси, здоровье, история настроек, чёрный ящик, CLI и tkinter-GUI.
-- **[`native-csharp/`](native-csharp/)** — прежняя C#/WPF-версия 3.13.1: полный набор
-  функций, из неё собран релизный ZIP.
-Подробности — [native/README.md](native/README.md) и [native-csharp/README.md](native-csharp/README.md).
+- **[`native/`](native/)** — основная C#/WPF-версия 3.13.1: полный набор функций, из неё собран релизный ZIP.
+- **[`python/`](python/)** — экспериментальный Python-порт: обход, проверки, автоподбор, Telegram, LAN-прокси, GUI.
+  Подробности — [python/README.md](python/README.md).
 
 ## Скриншоты
 
@@ -111,8 +109,8 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 
 ```powershell
 # из корня репозитория, Windows PowerShell 5.1
-powershell -ExecutionPolicy Bypass -File .\native-csharp\Build-Native.ps1
-# результат: native-csharp\bin\ZapretNative.exe
+powershell -ExecutionPolicy Bypass -File .\native\Build-Native.ps1
+# результат: native\bin\ZapretNative.exe
 ```
 
 Скрипт использует системный `csc.exe` (.NET Framework 4.8) и ссылки WPF; внешние
@@ -126,7 +124,7 @@ powershell -ExecutionPolicy Bypass -File .\native\ci\build-and-test.ps1
 
 ## Конфигурация
 
-C#-версия: `native-csharp\bin\config.json` (схема v4), данные — `native-csharp\bin\data\`.
+C#-версия: `native\bin\config.json` (схема v4), данные — `native\bin\data\`.
 Python-версия: `%LOCALAPPDATA%\ZapretPy\config.json`, журнал рядом.
 Секреты (пароль LAN-прокси) хранятся в DPAPI, открытый текст удаляется миграцией.
 Описание полей и каталогов — [docs/CONFIG.md](docs/CONFIG.md). Историю настроек можно
