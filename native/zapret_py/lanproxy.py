@@ -57,7 +57,8 @@ class _Handler(socketserver.BaseRequestHandler):
                     return
                 upstream = socket.create_connection((host, port), timeout=15)
                 self.request.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                self._relay(self.request, upstream)
+                early = data.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in data else b""
+                self._relay(self.request, upstream, early)
                 return
             if not target.lower().startswith("http://"):
                 self._reply(400, "Only http:// supported")
@@ -140,6 +141,7 @@ class LanProxy:
     def __init__(self, config: Config, journal: Journal):
         self.config = config
         self.journal = journal
+        self._fallback_password = ""
         self._server: LanProxyServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -159,10 +161,16 @@ class LanProxy:
         password = dpapi.unprotect(self.config.lan_password_enc)
         if password:
             return password
+        if self._fallback_password:
+            return self._fallback_password
         import secrets as random_secrets
 
         password = random_secrets.token_urlsafe(12)
-        self.config.lan_password_enc = dpapi.protect(password)
+        encrypted = dpapi.protect(password)
+        if encrypted:
+            self.config.lan_password_enc = encrypted
+        else:
+            self._fallback_password = password
         return password
 
     def check_auth(self, header: str) -> bool:

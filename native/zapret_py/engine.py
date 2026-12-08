@@ -146,8 +146,14 @@ class ZapretEngine:
             log_stream = subprocess.DEVNULL  # type: ignore[assignment]
         creation = CREATE_NO_WINDOW if os.name == "nt" else 0
         try:
+            # На Windows передаём готовую строку: в .bat пути уже в кавычках,
+            # а список аргументов потерял бы кавычки в путях с пробелами.
+            if os.name == "nt":
+                launch = f'"{command.exe}" {command.args}'
+            else:
+                launch = [command.exe, *self._split_args(command.args)]
             process = subprocess.Popen(
-                [command.exe, *self._split_args(command.args)],
+                launch,
                 cwd=str(Path(command.exe).parent),
                 stdout=log_stream,
                 stderr=subprocess.STDOUT,

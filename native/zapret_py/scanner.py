@@ -88,6 +88,7 @@ class Scanner:
         runs = max(1, min(3, self.config.scan_runs))
         original_preset = self.config.preset
         self.running = True
+        started_any = False
         self.results = []
         self.best = ""
         self._cancel.clear()
@@ -108,6 +109,8 @@ class Scanner:
                     if self._cancel.is_set():
                         break
                     started, error = self.engine.start(preset)
+                    if started:
+                        started_any = True
                     if not started:
                         result.error = error
                         break
@@ -161,7 +164,8 @@ class Scanner:
                 self.best = best.preset
                 self.journal.info(f"Лучший пресет: {best.preset} ({best.score:.0f})")
         finally:
-            self.engine.stop()
+            if started_any:
+                self.engine.stop()
             self.config.preset = original_preset
             self.running = False
         return self.results

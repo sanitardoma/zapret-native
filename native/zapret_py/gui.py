@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import queue
+import time
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -179,7 +180,17 @@ class App:
             return
         self.busy = True
         self.status_label.configure(text=title, fg=AMBER)
-        threading.Thread(target=worker, daemon=True).start()
+
+        def runner() -> None:
+            try:
+                worker()
+            except Exception as error:  # noqa: BLE001 - UI не должен падать
+                self.journal.error(f"Операция: {type(error).__name__}: {error}")
+                self.events.put(("status", (f"ошибка: {error}", RED)))
+            finally:
+                self.events.put(("done", None))
+
+        threading.Thread(target=runner, daemon=True).start()
 
     def _done(self, message: str, color: str = TEXT) -> None:
         self.events.put(("status", (message, color)))
@@ -325,7 +336,10 @@ class App:
     def on_save(self) -> None:
         self.config.zapret_dir = self.zapret_var.get().strip()
         self.config.preset = self.preset_var.get().strip()
-        self.config.scan_runs = max(1, min(3, int(self.runs_var.get())))
+        try:
+            self.config.scan_runs = max(1, min(3, int(self.runs_var.get())))
+        except (TypeError, ValueError):
+            self.config.scan_runs = 2
         self.config.presets = list_presets(self.config.zapret_dir)
         self.store.save(self.config)
         self.preset_box.configure(values=self.config.presets)
@@ -353,6 +367,7 @@ class App:
                 if kind == "status":
                     text, color = payload  # type: ignore[misc]
                     self.status_label.configure(text=text, fg=color)
+                elif kind == "done":
                     self.busy = False
                 elif kind == "refresh":
                     self._refresh_info()
@@ -368,6 +383,13 @@ class App:
                     self._append_info(f"Диагноз: {payload}")
         except queue.Empty:
             pass
+        now = time.time()
+        if now - getattr(self, "_last_watch", 0) > 30:
+            self._last_watch = now
+            try:
+                self.telegram.watchdog_tick()
+            except Exception as error:  # noqa: BLE001
+                self.journal.warn(f"Сторож Telegram: {error}")
         self.root.after(200, self._poll)
 
     def _refresh_info(self) -> None:

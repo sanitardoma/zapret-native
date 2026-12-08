@@ -45,7 +45,7 @@ LAN-прокси для телефона, Telegram-мост `tg-ws-proxy`, VPN I
 ## Готовый exe
 
 Собранный `ZapretPython.exe` (Windows x64, без установленного Python) лежит в
-preview-релизе: https://github.com/sanitardoma/zapret-native/releases/tag/python-v0.1.0
+preview-релизе: https://github.com/sanitardoma/zapret-native/releases/tag/python-v0.1.1
 (ассеты `ZapretPython.exe` и `SHA256SUMS-python.txt`).
 
 Собрать самому:
