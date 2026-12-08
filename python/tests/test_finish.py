@@ -58,3 +58,16 @@ def test_tray_available_bool() -> None:
     if not tray.available():
         pytest.skip('pystray/Pillow не установлены')
     assert tray.Tray({})._image().size == (64, 64)
+
+
+def test_stage_update(tmp_path: Path) -> None:
+    payload = b"new-exe"
+    asset = tmp_path / "a.exe"
+    asset.write_bytes(payload)
+    sha = hashlib.sha256(payload).hexdigest()
+    target = tmp_path / "zapret.exe"
+    target.write_bytes(b"old")
+    ok, script = updateguard.stage_update(asset.as_uri(), str(target), sha)
+    assert ok
+    assert (tmp_path / "zapret.exe.new").read_bytes() == payload
+    assert Path(script).exists()

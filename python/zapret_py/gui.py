@@ -18,6 +18,7 @@ from .health import ConfigHistory, health_breakdown, health_label, health_score
 from .hotkeys import HotkeyManager
 from .journal import Journal
 from .lanproxy import LanProxy
+from .locale import t
 from .presets import list_presets
 from .scanner import Scanner
 from .telegram import TelegramBridge
@@ -58,7 +59,7 @@ class App:
 
     # ---------- интерфейс ----------
     def _build(self) -> None:
-        self.root.title(f"Запрет (Python) {__version__}")
+        self.root.title(f"{t('title', self.config.lang)} (Python) {__version__}")
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.geometry("1000x700")
         self.root.configure(bg=BG)
@@ -82,30 +83,30 @@ class App:
 
         actions = tk.Frame(self.root, bg=BG, padx=18)
         actions.pack(fill="x")
-        self.toggle_button = self._button(actions, "Включить обход", self.on_toggle, GREEN, dark_text=True)
-        self.scan_button = self._button(actions, "Подобрать и включить", self.on_scan)
-        self.check_button = self._button(actions, "Проверить всё", self.on_check)
-        self.diag_button = self._button(actions, "Диагноз DPI", self.on_diagnose)
-        self._button(actions, "Открыть папку данных", self.on_open_data)
+        self.toggle_button = self._button(actions, t("enable", self.config.lang), self.on_toggle, GREEN, dark_text=True)
+        self.scan_button = self._button(actions, t("scan", self.config.lang), self.on_scan)
+        self.check_button = self._button(actions, t("check", self.config.lang), self.on_check)
+        self.diag_button = self._button(actions, t("diagnose", self.config.lang), self.on_diagnose)
+        self._button(actions, t("data", self.config.lang), self.on_open_data)
 
         notebook = ttk.Notebook(self.root)
         notebook.pack(fill="both", expand=True, padx=18, pady=12)
 
         overview = tk.Frame(notebook, bg=BG)
-        notebook.add(overview, text="Обзор")
+        notebook.add(overview, text=t("tab_overview", self.config.lang))
         self.info = tk.Text(overview, height=8, bg=PANEL, fg=TEXT, relief="flat", font=("Consolas", 10), padx=12, pady=10)
         self.info.pack(fill="x", pady=(0, 10))
         self.info.configure(state="disabled")
         self.checks_tree = self._tree(overview, ("цель", "результат", "время"), (240, 320, 120))
 
         scan_tab = tk.Frame(notebook, bg=BG)
-        notebook.add(scan_tab, text="Подбор")
+        notebook.add(scan_tab, text=t("tab_scan", self.config.lang))
         self.scan_tree = self._tree(scan_tab, ("пресет", "цели", "стабильность", "счёт"), (320, 120, 140, 120))
         self.scan_progress = tk.Label(scan_tab, text="", bg=BG, fg=MUTED, anchor="w")
         self.scan_progress.pack(fill="x")
 
         journal_tab = tk.Frame(notebook, bg=BG)
-        notebook.add(journal_tab, text="Журнал")
+        notebook.add(journal_tab, text=t("tab_journal", self.config.lang))
         self.journal_text = tk.Text(journal_tab, bg=PANEL, fg=TEXT, relief="flat", font=("Consolas", 9), padx=10, pady=8)
         scroll = ttk.Scrollbar(journal_tab, command=self.journal_text.yview)
         self.journal_text.configure(yscrollcommand=scroll.set)
@@ -113,7 +114,7 @@ class App:
         scroll.pack(side="right", fill="y")
 
         vpn_tab = tk.Frame(notebook, bg=BG, padx=8, pady=10)
-        notebook.add(vpn_tab, text="VPN / Telegram")
+        notebook.add(vpn_tab, text=t("tab_vpn", self.config.lang))
         self.tg_label = tk.Label(vpn_tab, text="", bg=BG, fg=TEXT, anchor="w", justify="left", font=("Consolas", 10))
         self.tg_label.pack(fill="x", pady=(0, 8))
         self.tg_link = tk.Entry(vpn_tab, bg=RAISED, fg=TEXT, relief="flat", width=90)
@@ -126,7 +127,7 @@ class App:
         self._button(row, "Копировать ссылку", self.on_tg_copy)
 
         diag_tab = tk.Frame(notebook, bg=BG, padx=8, pady=10)
-        notebook.add(diag_tab, text="Диагностика")
+        notebook.add(diag_tab, text=t("tab_diag", self.config.lang))
         self.health_label = tk.Label(diag_tab, text="", bg=BG, fg=TEXT, anchor="w", justify="left", font=("Segoe UI", 12))
         self.health_label.pack(fill="x", pady=(0, 8))
         self.recommend_label = tk.Label(diag_tab, text="", bg=BG, fg=MUTED, anchor="w", justify="left", wraplength=900)
@@ -138,10 +139,11 @@ class App:
         self._button(row2, "Чёрный ящик", self.on_blackbox)
 
         settings = tk.Frame(notebook, bg=BG, padx=8, pady=10)
-        notebook.add(settings, text="Настройки")
+        notebook.add(settings, text=t("tab_settings", self.config.lang))
         self.zapret_var = tk.StringVar(value=self.config.zapret_dir)
         self.preset_var = tk.StringVar(value=self.config.preset)
         self.runs_var = tk.IntVar(value=self.config.scan_runs)
+        self.lang_var = tk.StringVar(value=self.config.lang)
         tk.Label(settings, text="Папка zapret", bg=BG, fg=TEXT).grid(row=0, column=0, sticky="w", pady=6)
         tk.Entry(settings, textvariable=self.zapret_var, width=64, bg=RAISED, fg=TEXT, relief="flat").grid(row=0, column=1, pady=6, padx=8)
         self._make_button(settings, "Выбрать", self.on_browse).grid(row=0, column=2, padx=4)
@@ -150,7 +152,9 @@ class App:
         self.preset_box.grid(row=1, column=1, sticky="w", pady=6, padx=8)
         tk.Label(settings, text="Прогонов на пресет", bg=BG, fg=TEXT).grid(row=2, column=0, sticky="w", pady=6)
         ttk.Spinbox(settings, from_=1, to=3, textvariable=self.runs_var, width=5).grid(row=2, column=1, sticky="w", pady=6, padx=8)
-        self._make_button(settings, "Сохранить", self.on_save).grid(row=3, column=1, sticky="w", pady=10, padx=8)
+        tk.Label(settings, text="Язык / Language", bg=BG, fg=TEXT).grid(row=3, column=0, sticky="w", pady=6)
+        ttk.Combobox(settings, textvariable=self.lang_var, values=["ru", "en"], width=8).grid(row=3, column=1, sticky="w", pady=6, padx=8)
+        self._make_button(settings, "Сохранить", self.on_save).grid(row=4, column=1, sticky="w", pady=10, padx=8)
         self._refresh_info()
 
     def _make_button(self, parent: tk.Misc, text: str, command, color: str = RAISED, dark_text: bool = False) -> tk.Button:
@@ -345,6 +349,7 @@ class App:
     def on_save(self) -> None:
         self.config.zapret_dir = self.zapret_var.get().strip()
         self.config.preset = self.preset_var.get().strip()
+        self.config.lang = self.lang_var.get()
         try:
             self.config.scan_runs = max(1, min(3, int(self.runs_var.get())))
         except (TypeError, ValueError):
@@ -486,7 +491,7 @@ class App:
         self.info.insert("1.0", "\n".join(lines))
         self.info.configure(state="disabled")
         self.status_label.configure(text=state, fg=GREEN if self.engine.running else MUTED)
-        self.toggle_button.configure(text="Остановить обход" if self.engine.running else "Включить обход")
+        self.toggle_button.configure(text=t("disable", self.config.lang) if self.engine.running else t("enable", self.config.lang))
         self._refresh_journal()
         if hasattr(self, "tg_label"):
             self._refresh_vpn()

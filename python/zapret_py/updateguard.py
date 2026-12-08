@@ -6,6 +6,7 @@ import json
 import re
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
 USER_AGENT = "ZapretPy/0.2"
 
@@ -71,3 +72,25 @@ def download(url: str, target: str, expected_sha: str = "") -> tuple[bool, str]:
     except OSError as error:
         return False, str(error)
     return True, ""
+
+
+def stage_update(url: str, target_exe: str, expected_sha: str = "") -> tuple[bool, str]:
+    """Скачать новый exe рядом и подготовить cmd-скрипт замены с перезапуском."""
+    target = Path(target_exe)
+    staged = target.with_suffix(target.suffix + ".new")
+    ok, error = download(url, str(staged), expected_sha)
+    if not ok:
+        return False, error
+    script = target.parent / "apply-update.cmd"
+    body = (
+        "@echo off\r\n"
+        "ping 127.0.0.1 -n 4 >nul\r\n"
+        f'move /y "{staged}" "{target}" >nul\r\n'
+        f'start "" "{target}"\r\n'
+        'del "%~f0"\r\n'
+    )
+    try:
+        script.write_text(body, encoding="cp866", errors="replace")
+    except OSError as write_error:
+        return False, str(write_error)
+    return True, str(script)
