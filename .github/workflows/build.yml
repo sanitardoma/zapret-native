@@ -45,6 +45,14 @@ jobs:
           $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
           powershell -ExecutionPolicy Bypass -File .\native\sign.ps1 -Pfx $pfx -Password $env:SIGN_PFX_PASSWORD
+      - name: Python tests
+        shell: powershell
+        run: |
+          python -m pip install --quiet --upgrade pip
+          python -m pip install --quiet pytest
+          Push-Location python
+          python -m pytest -q
+          Pop-Location
       - name: Upload exe
         uses: actions/upload-artifact@v4
         with:

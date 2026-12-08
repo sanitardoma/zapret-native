@@ -74,6 +74,12 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 Кнопка «Проверить» скачает ZIP релиза, сверит SHA-256 и установит его с откатом
 на предыдущую версию, если новая не запустится. Формат манифеста — `update-manifest.json`
 в корне репозитория.
+## Python-порт (экспериментальный)
+
+В папке [`python/`](python/) — порт ядра на Python (конфиг, парсер пресетов, запуск
+winws2, проверки, автоподбор, CLI и tkinter-GUI). Полная версия — C#/WPF выше;
+Python-порт пока без LAN-прокси, Telegram и VPN. Подробности — [python/README.md](python/README.md).
+
 ## Скриншоты
 
 | VPN и Telegram | Диагностика | Настройки | Команды `Ctrl+K` |
