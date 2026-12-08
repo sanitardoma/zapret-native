@@ -14,7 +14,8 @@ from .checks import run_checks
 from .config import Config, ConfigStore
 from .engine import ZapretEngine, is_admin
 from .health import ConfigHistory
-from .hotkeys import HotkeyManager, health_breakdown, health_label, health_score
+from .health import ConfigHistory, health_breakdown, health_label, health_score
+from .hotkeys import HotkeyManager
 from .journal import Journal
 from .lanproxy import LanProxy
 from .presets import list_presets
