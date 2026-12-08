@@ -1,0 +1,22 @@
+# сборка
+native/bin/
+native/update/
+native/tools/
+native/data/
+dist/
+*.zip
+
+# логи и отчёты
+*.log
+native-error.txt
+problem-*.txt
+blackbox-*.txt
+tg-ws-proxy.log
+
+# системное
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+desktop.ini

@@ -1,0 +1,34 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File .\native\Build-Native.ps1
+
+      - name: Self-tests
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "native\bin\ZapretNative.exe"
+          $failed = @()
+          foreach ($mode in @('unit','stress','blackbox','history','report','updateguard')) {
+            & $exe --no-elevate "--selftest:$mode"
+            if ($LASTEXITCODE -ne 0) { $failed += $mode }
+          }
+          if ($failed.Count -gt 0) { throw ("Провалены: " + ($failed -join ", ")) }
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZapretNative
+          path: native/bin/ZapretNative.exe

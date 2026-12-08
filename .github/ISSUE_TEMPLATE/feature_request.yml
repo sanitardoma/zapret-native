@@ -1,0 +1,21 @@
+name: Идея
+description: Что добавить или улучшить
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Задача
+      description: Какую проблему решает
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предложение
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Альтернативы

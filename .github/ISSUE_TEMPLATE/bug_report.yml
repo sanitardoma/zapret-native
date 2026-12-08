@@ -1,0 +1,41 @@
+name: Ошибка
+description: Что-то не работает
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Версия
+      description: Видна в левом нижнем углу окна (например, v3.13.0)
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows
+      description: Версия и разрядность (например, Windows 11 23H2 x64)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: Что произошло
+      description: Ожидаемое и фактическое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги
+      placeholder: |
+        1. Открыть ...
+        2. Нажать ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Отчёт «Плохо работает»
+      description: Диагностика → «Собрать». Секреты вырезаются автоматически.
+      render: text
