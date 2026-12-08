@@ -48,6 +48,14 @@ and tg-ws-proxy (can be downloaded in-app).
 Not a VPN service; DPI bypass depends on your ISP. TUN mode is managed inside INCY.
 Windows-only, no code signing (SmartScreen may warn).
 
+## Acknowledgements
+
+- [Blazeeers/bypass-tray](https://github.com/Blazeeers/bypass-tray) — the "everything in
+  one window" UI concept and scenario set inspired this project (MIT; no code copied).
+- [zapret](https://github.com/Flowseal/zapret-discord-youtube) and
+  [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) by Flowseal.
+- INCY — VPN client (not bundled).
+
 ## License
 
 MIT. Third-party tools (zapret, tg-ws-proxy, INCY) are not bundled.

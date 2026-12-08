@@ -1,6 +1,6 @@
 {
-  "version": "3.13.0",
-  "url": "https://github.com/sanitardoma/zapret-native/releases/download/v3.13.0/ZapretNative-3.13.0.zip",
-  "sha256": "d24148a3266fa25c6e29ab57513d06fa5780329e5fcf64c5df1c01fba637a8cd",
+  "version": "3.13.1",
+  "url": "https://github.com/sanitardoma/zapret-native/releases/download/v3.13.1/ZapretNative-3.13.1.zip",
+  "sha256": "a0e93dc0869aeb7f34e3ad1a2067561739de7b09cb615012484919387f4edb96",
   "notes": "ZIP релиза. Приложение скачивает его, сверяет SHA-256 и устанавливает с откатом на предыдущую версию. При новом релизе обновите version, url и sha256."
 }

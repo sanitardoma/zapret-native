@@ -1,7 +1,7 @@
 # Запрет — нативная оболочка обхода DPI для Windows
 
 [![build](https://github.com/sanitardoma/zapret-native/actions/workflows/build.yml/badge.svg)](../../actions)
-[![release](https://img.shields.io/badge/version-3.13.0-2ea043)](../../releases)
+[![release](https://img.shields.io/badge/version-3.13.1-2ea043)](../../releases)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4)](#требования)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -188,6 +188,9 @@ Get-FileHash .\ZapretNative-3.13.0.zip -Algorithm SHA256
 
 ## Благодарности
 
+- [Blazeeers/bypass-tray](https://github.com/Blazeeers/bypass-tray) — идея интерфейса «всё в
+  одном окне» и набор сценариев (профили, трей, автообновление), которые вдохновили этот
+  проект. Код не копировался: bypass-tray написан на Python, здесь — C#/WPF.
 - [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — zapret и пресеты.
 - [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) — локальный MTProto-прокси.
 - INCY — VPN-клиент (не входит в репозиторий).

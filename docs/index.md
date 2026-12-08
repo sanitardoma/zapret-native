@@ -32,6 +32,13 @@ Telegram-мостом [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy).
 - [Сборка](BUILD.md) · [Конфигурация](CONFIG.md) · [Скриншоты](SCREENSHOTS.md)
 - [Архитектура](https://github.com/sanitardoma/zapret-native/blob/main/ARCHITECTURE.md) · [Безопасность](https://github.com/sanitardoma/zapret-native/blob/main/SECURITY.md) · [README](https://github.com/sanitardoma/zapret-native#readme)
 
+## Благодарности
+
+- [Blazeeers/bypass-tray](https://github.com/Blazeeers/bypass-tray) — идея интерфейса
+  «всё в одном окне» и сценариев (профили, трей, автообновление). Код не копировался.
+- [Flowseal](https://github.com/Flowseal) — zapret и tg-ws-proxy.
+- INCY — VPN-клиент (не входит в репозиторий).
+
 ## Лицензия
 
 MIT. Сторонние инструменты (zapret, tg-ws-proxy, INCY) не входят в репозиторий.
