@@ -133,6 +133,7 @@ class Config:
     incy_port: int = 10808
     quic_discord: bool = False
     wizard_done: bool = False
+    tray: bool = True
     ipv6_disabled_adapter: str = ""
 
     def __post_init__(self) -> None:

@@ -540,7 +540,25 @@ def command_portable(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def command_update(args: argparse.Namespace) -> int:
+    from . import __version__
+    from .updateguard import check
+
+    _store, config, _, _ = _build(args)
+    info = check(args.url or config.update_manifest_url, __version__)
+    if info.error:
+        print(info.error)
+        return 1
+    print(f"Доступно обновление: {info.latest}")
+    print(info.url)
+    if info.notes:
+        print(info.notes[:400])
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
+
 
 
 
@@ -593,6 +611,8 @@ def build_parser() -> argparse.ArgumentParser:
     discord_parser = subparsers.add_parser("discord", help="перезапуск Discord")
     discord_parser.add_argument("--dry-run", action="store_true", help="только показать команды")
     subparsers.add_parser("portable", help="portable-режим и путь конфига")
+    update_parser = subparsers.add_parser("update", help="проверка обновлений")
+    update_parser.add_argument("--url", help="адрес манифеста")
     subparsers.add_parser("gui", help="графический интерфейс")
     return parser
 
@@ -623,6 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         "ipv6": command_ipv6,
         "discord": command_discord,
         "portable": command_portable,
+        "update": command_update,
         "gui": command_gui,
     }
     try:

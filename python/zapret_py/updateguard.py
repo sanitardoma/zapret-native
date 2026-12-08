@@ -1,0 +1,73 @@
+"""Проверка обновлений по манифесту и скачивание с SHA-256 (порт UpdateGuard)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import urllib.request
+from dataclasses import dataclass
+
+USER_AGENT = "ZapretPy/0.2"
+
+
+@dataclass
+class UpdateInfo:
+    latest: str = ""
+    url: str = ""
+    sha256: str = ""
+    notes: str = ""
+    error: str = ""
+
+    @property
+    def available(self) -> bool:
+        return bool(self.latest and self.url and not self.error)
+
+
+def parse_version(text: str) -> tuple[int, ...]:
+    numbers = re.findall(r"\d+", str(text))
+    return tuple(int(number) for number in numbers[:4]) or (0,)
+
+
+def is_newer(latest: str, current: str) -> bool:
+    return parse_version(latest) > parse_version(current)
+
+
+def check(manifest_url: str, current_version: str, timeout: float = 8.0) -> UpdateInfo:
+    info = UpdateInfo()
+    if not manifest_url:
+        info.error = "не задан адрес манифеста"
+        return info
+    try:
+        request = urllib.request.Request(manifest_url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except Exception as error:  # noqa: BLE001
+        info.error = str(error)
+        return info
+    if not isinstance(data, dict):
+        info.error = "некорректный манифест"
+        return info
+    info.latest = str(data.get("version") or data.get("tag_name") or data.get("tag") or "")
+    info.url = str(data.get("url") or data.get("download") or data.get("html_url") or "")
+    info.sha256 = str(data.get("sha256") or data.get("sha") or "").lower()
+    info.notes = str(data.get("notes") or data.get("body") or "")
+    if not is_newer(info.latest, current_version):
+        info.error = "обновлений нет"
+    return info
+
+
+def download(url: str, target: str, expected_sha: str = "") -> tuple[bool, str]:
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(request, timeout=120) as response:
+            payload = response.read()
+    except Exception as error:  # noqa: BLE001
+        return False, str(error)
+    if expected_sha and hashlib.sha256(payload).hexdigest() != expected_sha.replace("sha256:", "").lower():
+        return False, "SHA-256 не совпал"
+    try:
+        with open(target, "wb") as stream:
+            stream.write(payload)
+    except OSError as error:
+        return False, str(error)
+    return True, ""

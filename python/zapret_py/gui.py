@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
+from . import tray as tray_module
 from .behaviors import Ticker
 from .blackbox import BlackBox
 from .checks import run_checks
@@ -20,6 +21,7 @@ from .lanproxy import LanProxy
 from .presets import list_presets
 from .scanner import Scanner
 from .telegram import TelegramBridge
+from .wizard import needs_wizard, show_wizard
 
 BG = "#11161d"
 PANEL = "#161d26"
@@ -50,6 +52,8 @@ class App:
         self.hotkeys: HotkeyManager | None = None
         self._build()
         self._install_hotkeys()
+        self.tray: tray_module.Tray | None = None
+        self._setup_tray()
         self._poll()
 
     # ---------- интерфейс ----------
@@ -384,6 +388,8 @@ class App:
                     self.scan_progress.configure(text=str(payload))
                 elif kind == "vpn":
                     self._refresh_vpn()
+                elif kind == "tray":
+                    self._tray_action(str(payload))
                 elif kind == "hotkey":
                     self._hotkey_action(str(payload))
                 elif kind == "diagnosis":
@@ -400,6 +406,33 @@ class App:
                 self.journal.warn(f"Сторож Telegram: {error}")
         self.root.after(200, self._poll)
 
+
+
+    def _setup_tray(self) -> None:
+        if not self.config.tray:
+            return
+        self.tray = tray_module.Tray(
+            {
+                "toggle": lambda: self.events.put(("tray", "toggle")),
+                "scan": lambda: self.events.put(("tray", "scan")),
+                "check": lambda: self.events.put(("tray", "check")),
+                "exit": lambda: self.events.put(("tray", "exit")),
+            },
+            self.config.lang,
+        )
+        if not self.tray.start():
+            self.tray = None
+            self.journal.warn("Трей недоступен: установите pystray и Pillow")
+
+    def _tray_action(self, action: str) -> None:
+        if action == "toggle":
+            self.on_toggle()
+        elif action == "scan":
+            self.on_scan()
+        elif action == "check":
+            self.on_check()
+        elif action == "exit":
+            self.on_close()
 
     def _install_hotkeys(self) -> None:
         if not self.config.hotkeys:
@@ -418,6 +451,8 @@ class App:
     def on_close(self) -> None:
         if self.hotkeys is not None:
             self.hotkeys.stop()
+        if self.tray is not None:
+            self.tray.stop()
         if self.config.stop_on_exit:
             try:
                 self.engine.stop()
@@ -498,5 +533,7 @@ def main(config_path: str | None = None, zapret_dir: str | None = None) -> int:
     engine = ZapretEngine(config, journal, store.path.parent)
     root = tk.Tk()
     App(root, store, config, journal, engine)
+    if needs_wizard(config):
+        root.after(300, lambda: show_wizard(root, config, store))
     root.mainloop()
     return 0
