@@ -557,7 +557,32 @@ def command_update(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def command_conflicts(args: argparse.Namespace) -> int:
+    from .conflicts import detect
+
+    findings = detect()
+    if not findings:
+        print("Конфликтов не найдено")
+        return 0
+    for item in findings:
+        print("  " + item)
+    return 1
+
+
+def command_add_domain(args: argparse.Namespace) -> int:
+    from .lists import add_domain
+
+    _store, config, journal, _ = _build(args)
+    ok, message = add_domain(config.zapret_dir, args.domain, exclude=bool(args.exclude))
+    print(message)
+    if ok:
+        journal.info(f"Домен добавлен: {args.domain} → {message}")
+    return 0 if ok else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
+
 
 
 
@@ -613,6 +638,10 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("portable", help="portable-режим и путь конфига")
     update_parser = subparsers.add_parser("update", help="проверка обновлений")
     update_parser.add_argument("--url", help="адрес манифеста")
+    subparsers.add_parser("conflicts", help="конфликты окружения")
+    domain_parser = subparsers.add_parser("add-domain", help="добавить домен в список zapret")
+    domain_parser.add_argument("domain", help="домен, например example.com")
+    domain_parser.add_argument("--exclude", action="store_true", help="в список исключений")
     subparsers.add_parser("gui", help="графический интерфейс")
     return parser
 
@@ -644,6 +673,8 @@ def main(argv: list[str] | None = None) -> int:
         "discord": command_discord,
         "portable": command_portable,
         "update": command_update,
+        "conflicts": command_conflicts,
+        "add-domain": command_add_domain,
         "gui": command_gui,
     }
     try:
