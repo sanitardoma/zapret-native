@@ -20,12 +20,20 @@ jobs:
         shell: powershell
         run: |
           $exe = Join-Path $PWD "native\bin\ZapretNative.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Нет exe после сборки" }
           $failed = @()
+          # GUI-приложение: & $exe возвращает управление сразу и не обновляет
+          # LASTEXITCODE, поэтому ждём процесс явно и проверяем ExitCode.
           foreach ($mode in @('unit','stress','blackbox','history','report','updateguard')) {
-            & $exe --no-elevate "--selftest:$mode"
-            if ($LASTEXITCODE -ne 0) { $failed += $mode }
+            $process = Start-Process -FilePath $exe -ArgumentList @('--no-elevate', "--selftest:$mode") -PassThru -Wait -WindowStyle Hidden
+            Write-Host ("{0}: exit={1}" -f $mode, $process.ExitCode)
+            if ($process.ExitCode -ne 0) { $failed += $mode }
           }
-          if ($failed.Count -gt 0) { throw ("Провалены: " + ($failed -join ", ")) }
+          if ($failed.Count -gt 0) {
+            $log = Join-Path $PWD "native\bin\data\zapret-native.log"
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 40 }
+            throw ("Провалены: " + ($failed -join ", "))
+          }
 
       - name: Upload exe
         uses: actions/upload-artifact@v4
