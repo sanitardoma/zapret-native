@@ -79,6 +79,7 @@ def _probe_variables(zapret_dir: Path, timeout: float = 8.0) -> dict[str, str]:
             [os.environ.get("COMSPEC", "cmd.exe"), "/c", str(script)],
             cwd=str(zapret_dir),
             capture_output=True,
+            check=False,
             timeout=timeout,
         )
         output = completed.stdout.decode("cp866", errors="replace")

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .config import Config
 from .journal import Journal
-from .presets import PresetCommand, parse
+from .presets import parse
 
 CREATE_NO_WINDOW = 0x08000000
 WINWS_NAMES = ("winws2.exe", "winws.exe")
@@ -57,6 +57,7 @@ class ZapretEngine:
                 completed = subprocess.run(
                     ["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"],
                     capture_output=True,
+                    check=False,
                     timeout=10,
                 )
             except (OSError, subprocess.SubprocessError):
@@ -82,7 +83,7 @@ class ZapretEngine:
     def service_state(self) -> str:
         """Служба zapret (старый способ запуска) — отдельно от нашего процесса."""
         try:
-            completed = subprocess.run(["sc", "query", "zapret"], capture_output=True, timeout=10)
+            completed = subprocess.run(["sc", "query", "zapret"], capture_output=True, check=False, timeout=10)
         except (OSError, subprocess.SubprocessError):
             return "неизвестно"
         output = completed.stdout.decode("cp866", errors="replace").upper()
@@ -93,7 +94,7 @@ class ZapretEngine:
 
     def stop_service(self) -> bool:
         try:
-            completed = subprocess.run(["sc", "stop", "zapret"], capture_output=True, timeout=20)
+            completed = subprocess.run(["sc", "stop", "zapret"], capture_output=True, check=False, timeout=20)
         except (OSError, subprocess.SubprocessError):
             return False
         return completed.returncode == 0
@@ -101,7 +102,7 @@ class ZapretEngine:
         for service in ("windivert", "WinDivert"):
             try:
                 completed = subprocess.run(
-                    ["sc", "query", service], capture_output=True, timeout=10
+                    ["sc", "query", service], capture_output=True, check=False, timeout=10
                 )
             except (OSError, subprocess.SubprocessError):
                 continue
@@ -209,7 +210,7 @@ class ZapretEngine:
                     pass
         for pid in self._find_processes():
             try:
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=10)
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False, timeout=10)
             except (OSError, subprocess.SubprocessError):
                 continue
         if self.service_state() == "RUNNING":

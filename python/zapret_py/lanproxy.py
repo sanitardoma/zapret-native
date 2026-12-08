@@ -6,7 +6,6 @@ import select
 import socket
 import socketserver
 import threading
-from pathlib import Path
 
 from . import dpapi
 from .config import Config
@@ -17,8 +16,8 @@ MAX_CONNECTIONS = 32
 
 
 class _Handler(socketserver.BaseRequestHandler):
-    def handle(self) -> None:  # noqa: C901 - протокол простой, но ветвистый
-        server: "LanProxyServer" = self.server.proxy  # type: ignore[attr-defined]
+    def handle(self) -> None:
+        server: LanProxyServer = self.server  # type: ignore[assignment]
         if not server.try_acquire():
             self.request.sendall(b"HTTP/1.1 503 Busy\r\nConnection: close\r\n\r\n")
             return
@@ -77,7 +76,7 @@ class _Handler(socketserver.BaseRequestHandler):
             upstream.sendall(rebuilt.encode("latin-1", errors="replace"))
             self._relay(self.request, upstream, already_received=data.split(b"\r\n\r\n", 1)[1])
         except (OSError, ValueError) as error:
-            server.log.warn(f"LAN-прокси: {error}")
+            server.log.warning(f"LAN-прокси: {error}")
             try:
                 self._reply(502, "Bad Gateway")
             except OSError:
@@ -121,11 +120,11 @@ class LanProxyServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address, proxy: "LanProxy"):
-        self.proxy = proxy  # type: ignore[misc]
+    def __init__(self, address, lan: LanProxy):
+        self.lan = lan
         super().__init__(address, _Handler)
         self._semaphore = threading.Semaphore(MAX_CONNECTIONS)
-        self.log = proxy.journal
+        self.log = lan.journal
 
     def try_acquire(self) -> bool:
         return self._semaphore.acquire(blocking=False)
@@ -134,7 +133,7 @@ class LanProxyServer(socketserver.ThreadingTCPServer):
         self._semaphore.release()
 
     def authorized(self, header: str) -> bool:
-        return self.proxy.check_auth(header)
+        return self.lan.check_auth(header)
 
 
 class LanProxy:

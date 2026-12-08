@@ -1,8 +1,6 @@
 """Здоровье соединения и машина времени настроек (порты HealthScore.cs и ConfigHistory.cs)."""
 from __future__ import annotations
 
-import json
-import os
 import time
 from dataclasses import dataclass
 from pathlib import Path

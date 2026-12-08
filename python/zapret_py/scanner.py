@@ -3,9 +3,8 @@ from __future__ import annotations
 
 import statistics
 import threading
-import time
-from dataclasses import dataclass, field
-from typing import Callable
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from .checks import CheckResult, measure_speed, median_ping, run_checks
 from .config import Config

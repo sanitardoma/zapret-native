@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-
 
 DEFAULT_TARGETS = [
     {"name": "YouTube", "url": "https://www.youtube.com/generate_204", "kind": "http"},
@@ -14,6 +15,13 @@ DEFAULT_TARGETS = [
     {"name": "Google", "url": "https://www.google.com/generate_204", "kind": "http"},
     {"name": "Telegram", "url": "https://web.telegram.org/", "kind": "http"},
 ]
+
+
+def _as_int(value, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def default_config_path() -> Path:
@@ -85,14 +93,61 @@ class Config:
     last_ok_count: int = 0
     last_stability: float = 0.0
     lang: str = "ru"
+    config_version: int = 4
+    quic: bool = False
+    discord_udp: bool = False
+    ru_direct: bool = False
+    start_minimized: bool = False
+    start_bypass: bool = False
+    stop_on_exit: bool = False
+    watchdog: bool = False
+    watchdog_restarts: int = 0
+    system_proxy: bool = False
+    proxy_backup: str = ""
+    direct_winws: bool = True
+    extra_args: str = ""
+    schedule_enabled: bool = False
+    schedule_on: str = "08:00"
+    schedule_off: str = "23:30"
+    schedule_on2: str = ""
+    schedule_off2: str = ""
+    hotkeys: bool = False
+    hotkey_bypass: str = "Ctrl+Alt+B"
+    hotkey_vpn: str = "Ctrl+Alt+V"
+    hotkey_discord: str = "Ctrl+Alt+D"
+    net_profiles_enabled: bool = False
+    network_presets: dict[str, str] = field(default_factory=dict)
+    fingerprint_presets: dict[str, str] = field(default_factory=dict)
+    hour_presets: dict[str, str] = field(default_factory=dict)
+    time_of_day_presets: bool = False
+    speed_watch: bool = False
+    speed_watch_minutes: int = 30
+    speed_watch_min_mbps: int = 20
+    last_speed_mbps: int = 0
+    last_speed_at: float = 0.0
+    anti_cheat_pause: bool = False
+    anti_cheat_list: str = ""
+    autostart_boot: bool = False
+    update_manifest_url: str = ""
 
     def __post_init__(self) -> None:
+        self.scan_runs = _as_int(self.scan_runs, 2)
+        self.scan_candidates = _as_int(self.scan_candidates, 0)
+        self.check_timeout = _as_int(self.check_timeout, 8)
+        self.check_attempts = _as_int(self.check_attempts, 2)
+        self.tg_port = _as_int(self.tg_port, 1443)
+        self.lan_port = _as_int(self.lan_port, 10809)
+        self.speed_test_bytes = _as_int(self.speed_test_bytes, 8_000_000)
+        self.watchdog_restarts = _as_int(self.watchdog_restarts, 0)
+        self.schedule_enabled = bool(self.schedule_enabled)
+        self.speed_watch_minutes = _as_int(self.speed_watch_minutes, 30)
+        self.speed_watch_min_mbps = _as_int(self.speed_watch_min_mbps, 20)
+        self.last_speed_mbps = _as_int(self.last_speed_mbps, 0)
+        self.config_version = _as_int(self.config_version, 4)
         if not self.zapret_dir:
             self.zapret_dir = autodetect_zapret_dir()
-        if self.scan_runs < 1:
-            self.scan_runs = 1
-        if self.scan_runs > 3:
-            self.scan_runs = 3
+        self.scan_runs = max(self.scan_runs, 1)
+        self.scan_runs = min(self.scan_runs, 3)
         if self.tls_mode not in {"12", "13", "auto"}:
             self.tls_mode = "12"
         if not self.targets:
@@ -110,6 +165,7 @@ class ConfigStore:
 
     def __init__(self, path: Path | str | None = None):
         self.path = Path(path) if path else default_config_path()
+        self._lock = threading.Lock()
 
     def load(self) -> Config:
         if not self.path.exists():
@@ -120,9 +176,16 @@ class ConfigStore:
             return Config()
         known = {field_name for field_name in Config.__dataclass_fields__}
         filtered = {key: value for key, value in data.items() if key in known}
-        return Config(**filtered)
+        try:
+            return Config(**filtered)
+        except (TypeError, ValueError):
+            return Config()
 
     def save(self, config: Config) -> None:
+        with self._lock:
+            self._save_locked(config)
+
+    def _save_locked(self, config: Config) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if self.path.exists():
             try:
@@ -130,6 +193,104 @@ class ConfigStore:
                 backup.write_bytes(self.path.read_bytes())
             except OSError:
                 pass
-        temporary = self.path.with_suffix(".json.tmp")
+        temporary = self.path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
         temporary.write_text(json.dumps(config.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temporary, self.path)
+        for attempt in range(6):
+            try:
+                os.replace(temporary, self.path)
+                return
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+
+
+CSHARP_FIELDS = {
+    "ZapretDir": "zapret_dir",
+    "Preset": "preset",
+    "Presets": "presets",
+    "Targets": "targets",
+    "AutoScan": "auto_scan",
+    "ScanCandidates": "scan_candidates",
+    "ScanRuns": "scan_runs",
+    "CheckTimeoutSeconds": "check_timeout",
+    "CheckAttempts": "check_attempts",
+    "TlsMode": "tls_mode",
+    "SpeedTestUrl": "speed_test_url",
+    "SpeedTestBytes": "speed_test_bytes",
+    "Quic": "quic",
+    "DiscordUdp": "discord_udp",
+    "RuDirect": "ru_direct",
+    "Autostart": "autostart_boot",
+    "StartMinimized": "start_minimized",
+    "StartBypass": "start_bypass",
+    "StopOnExit": "stop_on_exit",
+    "Watchdog": "watchdog",
+    "WatchdogRestarts": "watchdog_restarts",
+    "SystemProxy": "system_proxy",
+    "ProxyBackup": "proxy_backup",
+    "DirectWinws": "direct_winws",
+    "ExtraArgs": "extra_args",
+    "ScheduleEnabled": "schedule_enabled",
+    "ScheduleOn": "schedule_on",
+    "ScheduleOff": "schedule_off",
+    "ScheduleOn2": "schedule_on2",
+    "ScheduleOff2": "schedule_off2",
+    "Hotkeys": "hotkeys",
+    "HotkeyBypass": "hotkey_bypass",
+    "HotkeyVpn": "hotkey_vpn",
+    "HotkeyDiscord": "hotkey_discord",
+    "NetProfilesEnabled": "net_profiles_enabled",
+    "NetworkPresets": "network_presets",
+    "FingerprintPresets": "fingerprint_presets",
+    "HourPresets": "hour_presets",
+    "TimeOfDayPresets": "time_of_day_presets",
+    "SpeedWatch": "speed_watch",
+    "SpeedWatchMinutes": "speed_watch_minutes",
+    "SpeedWatchMinMbps": "speed_watch_min_mbps",
+    "LastSpeedMbps": "last_speed_mbps",
+    "AntiCheatPause": "anti_cheat_pause",
+    "AntiCheatList": "anti_cheat_list",
+    "AutostartBoot": "autostart_boot",
+    "UpdateManifestUrl": "update_manifest_url",
+    "LanProxyEnabled": "lan_enabled",
+    "LanProxyPort": "lan_port",
+    "LanProxyUser": "lan_user",
+    "LanProxyPasswordEnc": "lan_password_enc",
+    "LanProxyAllowLan": "lan_allow_lan",
+    "ConfigVersion": "config_version",
+    "LastOkCount": "last_ok_count",
+    "LastStability": "last_stability",
+    "ScanBudgetSeconds": None,
+    "LastScanAt": None,
+    "SpeedHistory": None,
+    "ScanHistory": None,
+}
+
+
+def config_from_csharp(data: dict) -> Config:
+    """Импорт config.json от C#-версии 3.13.x с мягким приведением типов."""
+    if not isinstance(data, dict):
+        return Config()
+    values: dict = {}
+    for source, target in CSHARP_FIELDS.items():
+        if not target or source not in data or data[source] in (None, ""):
+            continue
+        value = data[source]
+        if source == "Targets" and isinstance(value, list):
+            converted = []
+            for item in value:
+                if isinstance(item, dict):
+                    converted.append({
+                        "name": item.get("Name", "цель"),
+                        "url": item.get("Url", ""),
+                        "kind": item.get("Kind", "http").lower(),
+                    })
+            if converted:
+                values["targets"] = converted
+            continue
+        values[target] = value
+    try:
+        return Config(**values)
+    except (TypeError, ValueError):
+        return Config()

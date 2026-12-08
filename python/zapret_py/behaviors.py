@@ -1,0 +1,235 @@
+"""Поведение C# 3.13.1: расписание, профили сетей/часов, античит, сторож скорости, автозапуск."""
+from __future__ import annotations
+
+import datetime as dt
+import subprocess
+import time
+from collections.abc import Callable
+
+from .config import Config
+from .engine import ZapretEngine
+from .journal import Journal
+
+
+def parse_time(text: str, fallback: dt.time) -> dt.time:
+    try:
+        hour, minute = (int(part) for part in text.split(":")[:2])
+        return dt.time(max(0, min(23, hour)), max(0, min(59, minute)))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def in_schedule_window(now: dt.time, on: str, off: str) -> bool:
+    start = parse_time(on, dt.time(8, 0))
+    end = parse_time(off, dt.time(23, 30))
+    if start <= end:
+        return start <= now < end
+    return now >= start or now < end
+
+
+def network_name() -> str:
+    try:
+        completed = subprocess.run(
+            ["netsh", "wlan", "show", "interfaces"],
+            capture_output=True,
+            check=False,
+            timeout=6,
+        )
+        output = completed.stdout.decode("cp866", errors="replace")
+        for line in output.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("SSID") and not stripped.startswith("BSSID"):
+                _, _, value = stripped.partition(":")
+                if value.strip():
+                    return value.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "сеть"
+
+
+def process_names() -> set[str]:
+    try:
+        completed = subprocess.run(
+            ["tasklist", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    names: set[str] = set()
+    for line in completed.stdout.decode("cp866", errors="replace").splitlines():
+        parts = [part.strip('"') for part in line.split('","')]
+        if len(parts) >= 2 and parts[0].lower().endswith(".exe"):
+            names.add(parts[0].lower())
+    return names
+
+
+def anti_cheat_hits(list_text: str, running: set[str]) -> list[str]:
+    wanted = [item.strip().lower() for item in list_text.replace(";", ",").split(",") if item.strip()]
+    return [name for name in wanted if any(name == item or name in item for item in running)]
+
+
+def autostart_command() -> str:
+    return '"{exe}" --minimized'
+
+
+def autostart_enabled() -> bool:
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+            value, _ = winreg.QueryValueEx(key, "ZapretNative")
+            return bool(value)
+    except (OSError, ImportError):
+        return False
+
+
+def set_autostart(enabled: bool, exe_path: str) -> bool:
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as key:
+            if enabled:
+                winreg.SetValueEx(key, "ZapretNative", 0, winreg.REG_SZ, autostart_command().format(exe=exe_path))
+            else:
+                try:
+                    winreg.DeleteValue(key, "ZapretNative")
+                except FileNotFoundError:
+                    pass
+        return True
+    except (OSError, ImportError):
+        return False
+
+
+class Ticker:
+    """Один тик фонового поведения; вызывается из GUI/CLI раз в 15–30 секунд."""
+
+    def __init__(
+        self,
+        config: Config,
+        engine: ZapretEngine,
+        journal: Journal,
+        speed_probe: Callable[[], float] | None = None,
+        process_probe: Callable[[], set[str]] | None = None,
+        network_probe: Callable[[], str] | None = None,
+    ):
+        self.config = config
+        self.engine = engine
+        self.journal = journal
+        self.speed_probe = speed_probe or self._measure_speed
+        self.process_probe = process_probe or process_names
+        self.network_probe = network_probe or network_name
+        self._schedule_state: bool | None = None
+        self._last_network = ""
+        self._anti_paused = False
+        self._last_speed_at = 0.0
+
+    def _measure_speed(self) -> float:
+        from .checks import measure_speed
+
+        result = measure_speed(self.config.speed_test_url, min(self.config.speed_test_bytes, 4_000_000), 10.0)
+        return result.mbps
+
+    def tick(self, now: dt.datetime | None = None) -> list[str]:
+        moment = now or dt.datetime.now()
+        actions: list[str] = []
+        for step in (self._schedule, self._network, self._hour, self._anti_cheat, self._speed_watch):
+            try:
+                actions.extend(step(moment))
+            except Exception as error:  # noqa: BLE001 - тик не должен падать
+                self.journal.warn(f"Тик {step.__name__}: {error}")
+        return actions
+
+    def _schedule(self, now: dt.datetime) -> list[str]:
+        if not self.config.schedule_enabled:
+            return []
+        want = in_schedule_window(now.time(), self.config.schedule_on, self.config.schedule_off)
+        if self.config.schedule_on2:
+            want = want or in_schedule_window(now.time(), self.config.schedule_on2, self.config.schedule_off2)
+        if self._schedule_state is not None and self._schedule_state == want:
+            return []
+        self._schedule_state = want
+        if want:
+            if self.engine.running:
+                return []
+            started, error = self.engine.start(self.config.preset)
+            if started:
+                self.journal.info(f"Расписание: включил обход ({self.config.schedule_on})")
+                return ["schedule:on"]
+            self.journal.warn(f"Расписание: не удалось включить ({error})")
+            return []
+        if self.engine.running:
+            self.engine.stop()
+            self.journal.info(f"Расписание: выключил обход ({self.config.schedule_off})")
+            return ["schedule:off"]
+        return []
+
+    def _network(self, now: dt.datetime) -> list[str]:
+        if not self.config.net_profiles_enabled:
+            return []
+        name = self.network_probe()
+        if name == self._last_network:
+            return []
+        self._last_network = name
+        preset = self.config.network_presets.get(name, "")
+        if not preset or preset == self.config.preset:
+            return []
+        self.config.preset = preset
+        self.journal.info(f"Профиль сети «{name}»: пресет {preset}")
+        if self.engine.running:
+            self.engine.start(preset)
+        return [f"network:{name}"]
+
+    def _hour(self, now: dt.datetime) -> list[str]:
+        if not self.config.time_of_day_presets:
+            return []
+        preset = self.config.hour_presets.get(str(now.hour)) or self.config.hour_presets.get(f"{now.hour:02d}")
+        if not preset or preset == self.config.preset:
+            return []
+        self.config.preset = preset
+        self.journal.info(f"Пресет по времени ({now.hour}:00): {preset}")
+        if self.engine.running:
+            self.engine.start(preset)
+        return ["hour"]
+
+    def _anti_cheat(self, now: dt.datetime) -> list[str]:
+        if not self.config.anti_cheat_pause:
+            return []
+        hits = anti_cheat_hits(self.config.anti_cheat_list, self.process_probe())
+        if hits and self.engine.running and not self._anti_paused:
+            self._anti_paused = True
+            self.engine.stop()
+            self.journal.warn("Античит (" + ", ".join(hits) + ") — обход приостановлен")
+            return ["anticheat:pause"]
+        if not hits and self._anti_paused:
+            self._anti_paused = False
+            self.engine.start(self.config.preset)
+            self.journal.info("Античит закрыт — возвращаю обход")
+            return ["anticheat:resume"]
+        return []
+
+    def _speed_watch(self, now: dt.datetime) -> list[str]:
+        if not self.config.speed_watch:
+            return []
+        interval = max(1, self.config.speed_watch_minutes) * 60
+        stamp = now.timestamp()
+        if self._last_speed_at and stamp - self._last_speed_at < interval:
+            return []
+        self._last_speed_at = stamp
+        mbps = float(self.speed_probe())
+        self.config.last_speed_mbps = int(mbps)
+        self.config.last_speed_at = time.time()
+        if mbps < self.config.speed_watch_min_mbps and self.engine.running:
+            self.journal.warn(
+                f"Сторож скорости: {mbps:.1f} Мбит/с < {self.config.speed_watch_min_mbps} — перезапускаю пресет"
+            )
+            self.engine.stop()
+            self.engine.start(self.config.preset)
+            return ["speed:restart"]
+        return []

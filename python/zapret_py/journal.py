@@ -54,7 +54,7 @@ class Journal:
                     backup = self.path.with_suffix(".log.bak")
                     backup.write_bytes(self.path.read_bytes())
                     self.path.unlink()
-                with self.path.open("a", encoding="utf-8") as stream:
-                    stream.write(f"{stamp} [{level}] {text}\r\n")
+                with self.path.open("a", encoding="utf-8", newline="") as stream:
+                    stream.write(f"{stamp} [{level}] {text}\n")
             except OSError:
                 pass

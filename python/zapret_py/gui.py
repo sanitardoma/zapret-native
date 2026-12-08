@@ -2,23 +2,23 @@
 from __future__ import annotations
 
 import queue
-import time
 import threading
+import time
 import tkinter as tk
-from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
+from .behaviors import Ticker
+from .blackbox import BlackBox
 from .checks import run_checks
 from .config import Config, ConfigStore
-from .blackbox import BlackBox
 from .engine import ZapretEngine, is_admin
 from .health import ConfigHistory, health_breakdown, health_label, health_score
-from .lanproxy import LanProxy
-from .telegram import TelegramBridge
 from .journal import Journal
+from .lanproxy import LanProxy
 from .presets import list_presets
 from .scanner import Scanner
+from .telegram import TelegramBridge
 
 BG = "#11161d"
 PANEL = "#161d26"
@@ -45,6 +45,7 @@ class App:
         self.lan = LanProxy(config, journal)
         self.history = ConfigHistory(self.data_dir)
         self.blackbox = BlackBox(self.data_dir, journal, lambda: self._state_text())
+        self.ticker = Ticker(config, engine, journal)
         self._build()
         self._poll()
 
@@ -388,6 +389,7 @@ class App:
             self._last_watch = now
             try:
                 self.telegram.watchdog_tick()
+                self.ticker.tick()
             except Exception as error:  # noqa: BLE001
                 self.journal.warn(f"Сторож Telegram: {error}")
         self.root.after(200, self._poll)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .checks import CheckResult, run_checks
-from .config import Config, ConfigStore, autodetect_zapret_dir
+from .config import Config, ConfigStore
 from .engine import ZapretEngine, is_admin
 from .journal import Journal
 from .presets import list_presets, parse
@@ -41,7 +41,7 @@ def _print_table(headers: list[str], rows: list[list[str]]) -> None:
 
 
 def command_status(args: argparse.Namespace) -> int:
-    _, config, journal, engine = _build(args)
+    _, config, _journal, engine = _build(args)
     print(f"ZapretPy {__version__}")
     print(f"Права администратора: {'да' if is_admin() else 'нет'}")
     print(f"Папка zapret: {config.zapret_dir or 'не задана'}")
@@ -76,7 +76,7 @@ def command_presets(args: argparse.Namespace) -> int:
 
 
 def command_on(args: argparse.Namespace) -> int:
-    store, config, journal, engine = _build(args)
+    store, config, _journal, engine = _build(args)
     if not engine.installed:
         print("Папка zapret не настроена. Укажите путь: --zapret <путь>", file=sys.stderr)
         return 2
@@ -259,7 +259,7 @@ def _save(store: ConfigStore, config: Config, history=None) -> None:
 
 
 def command_telegram(args: argparse.Namespace) -> int:
-    store, config, journal, _, telegram, _, history, _ = _context(args)
+    store, config, _journal, _, telegram, _, history, _ = _context(args)
     action = args.action or "status"
     if action == "download":
         ok, error = telegram.download()
@@ -338,7 +338,7 @@ def command_health(args: argparse.Namespace) -> int:
 def command_history(args: argparse.Namespace) -> int:
     from .health import ConfigHistory
 
-    store, config, _, _, _, _, history, _ = _context(args)
+    store, _config, _, _, _, _, history, _ = _context(args)
     action = args.action or "list"
     if action == "capture":
         ConfigHistory._last_capture = 0
@@ -366,7 +366,7 @@ def command_history(args: argparse.Namespace) -> int:
 
 
 def command_report(args: argparse.Namespace) -> int:
-    store, config, journal, engine, telegram, lan, _, blackbox = _context(args)
+    _store, config, _journal, engine, telegram, lan, _, blackbox = _context(args)
 
     def state() -> str:
         return (
@@ -382,7 +382,49 @@ def command_report(args: argparse.Namespace) -> int:
     return 0 if path else 2
 
 
+
+def command_tick(args: argparse.Namespace) -> int:
+    from .behaviors import Ticker
+
+    store, config, journal, engine = _build(args)
+    actions = Ticker(config, engine, journal).tick()
+    store.save(config)
+    print("действия: " + (", ".join(actions) if actions else "нет"))
+    return 0
+
+
+def command_autostart(args: argparse.Namespace) -> int:
+    from .behaviors import autostart_enabled, set_autostart
+
+    action = args.action or "status"
+    if action in {"on", "off"}:
+        exe = args.exe or sys.executable
+        ok = set_autostart(action == "on", exe)
+        print("автозапуск включён" if action == "on" and ok else ("автозапуск выключен" if ok else "не удалось изменить автозапуск"))
+        return 0 if ok else 2
+    print("автозапуск: " + ("включён" if autostart_enabled() else "выключен"))
+    return 0
+
+
+def command_import_csharp(args: argparse.Namespace) -> int:
+    from .config import config_from_csharp
+
+    store, _, journal, _ = _build(args)
+    source = Path(args.path)
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        print(f"Не удалось прочитать {source}: {error}", file=sys.stderr)
+        return 2
+    imported = config_from_csharp(data)
+    store.save(imported)
+    journal.info(f"Импортирован конфиг C#: {source}")
+    print(f"Импортировано: пресет {imported.preset}, целей {len(imported.targets)}, папка {imported.zapret_dir}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
+
     parser = argparse.ArgumentParser(prog="zapret-py", description="Обход DPI на zapret (Python-порт «Запрета»)")
     parser.add_argument("--config", help="путь к config.json")
     parser.add_argument("--zapret", help="папка zapret (переопределяет настройки)")
@@ -415,6 +457,12 @@ def build_parser() -> argparse.ArgumentParser:
     history.add_argument("action", nargs="?", choices=["list", "capture", "restore"], default="list")
     history.add_argument("--name", help="номер снимка")
     subparsers.add_parser("report", help="отчёт «плохо работает»")
+    subparsers.add_parser("tick", help="один тик расписания и сторожей")
+    autostart = subparsers.add_parser("autostart", help="автозапуск при входе")
+    autostart.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+    autostart.add_argument("--exe", help="путь к exe для автозапуска")
+    importer = subparsers.add_parser("import-csharp", help="импорт config.json от C#-версии")
+    importer.add_argument("path", help="путь к config.json")
     subparsers.add_parser("gui", help="графический интерфейс")
     return parser
 
@@ -436,6 +484,9 @@ def main(argv: list[str] | None = None) -> int:
         "health": command_health,
         "history": command_history,
         "report": command_report,
+        "import-csharp": command_import_csharp,
+        "tick": command_tick,
+        "autostart": command_autostart,
         "gui": command_gui,
     }
     try:

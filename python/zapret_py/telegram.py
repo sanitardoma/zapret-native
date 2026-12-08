@@ -52,6 +52,7 @@ class TelegramBridge:
             completed = subprocess.run(
                 ["tasklist", "/FI", "IMAGENAME eq TgWsProxy_windows.exe", "/FO", "CSV", "/NH"],
                 capture_output=True,
+                check=False,
                 timeout=10,
             )
         except (OSError, subprocess.SubprocessError):
@@ -200,7 +201,7 @@ class TelegramBridge:
                     pass
         for pid in self._find_processes():
             try:
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=10)
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False, timeout=10)
             except (OSError, subprocess.SubprocessError):
                 continue
         self.journal.info("tg-ws-proxy остановлен")

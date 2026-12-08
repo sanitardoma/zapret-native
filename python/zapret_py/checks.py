@@ -7,7 +7,7 @@ import ssl
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ZapretPy/0.1"
@@ -34,7 +34,7 @@ def _make_context(tls_mode: str) -> ssl.SSLContext:
 
 
 def _classify(error: BaseException) -> tuple[str, str]:
-    if isinstance(error, socket.timeout) or isinstance(error, TimeoutError):
+    if isinstance(error, TimeoutError):
         return "таймаут", ""
     if isinstance(error, ConnectionResetError):
         return "RST", ""
@@ -93,7 +93,7 @@ def check_stun(name: str, host: str = "stun.l.google.com", port: int = 19302, ti
         result.ok = len(data) >= 20 and data[0] == 0x01
         if not result.ok:
             result.cause = "UDP"
-    except socket.timeout:
+    except TimeoutError:
         result.ms = int((time.perf_counter() - started) * 1000)
         result.cause = "таймаут"
     except Exception as error:  # noqa: BLE001

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
-import ctypes.wintypes as wintypes
+from ctypes import wintypes
 
 
 class _DataBlob(ctypes.Structure):
