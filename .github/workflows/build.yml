@@ -35,6 +35,16 @@ jobs:
             throw ("Провалены: " + ($failed -join ", "))
           }
 
+      - name: Sign (optional)
+        if: env.SIGN_PFX_BASE64 != ''
+        shell: powershell
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+          powershell -ExecutionPolicy Bypass -File .\native\sign.ps1 -Pfx $pfx -Password $env:SIGN_PFX_PASSWORD
       - name: Upload exe
         uses: actions/upload-artifact@v4
         with:

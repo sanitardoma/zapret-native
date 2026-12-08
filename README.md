@@ -12,6 +12,8 @@ Telegram-мостом [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy). В
 
 ![Главная](screenshots/home.png)
 
+![Демо](screenshots/demo.gif)
+
 ## Зачем это
 
 - **YouTube и Discord перестали открываться** — включите обход DPI: программа сама
@@ -157,6 +159,25 @@ powershell -ExecutionPolicy Bypass -File .\native\ci\build-and-test.ps1
   подсказки остаются на русском.
 - Windows-only, подпись кода отсутствует (SmartScreen может предупредить).
 
+## Подпись и проверка
+
+Сейчас релизы **не подписаны** сертификатом (SmartScreen может предупредить при первом
+запуске). Целостность проверяется по SHA-256:
+
+```powershell
+Get-FileHash .\ZapretNative-3.13.0.zip -Algorithm SHA256
+# сверьте с dist/SHA256SUMS.txt или полем digest в релизе
+```
+
+Если у вас есть сертификат подписи кода, подпись можно включить в CI без правки кода:
+добавьте секреты `SIGN_PFX_BASE64` (PFX в base64) и `SIGN_PFX_PASSWORD` — workflow
+подпишет `ZapretNative.exe` через `native/sign.ps1` (signtool, SHA-256, timestamp).
+Локально:
+
+```powershell
+.\native\sign.ps1 -Pfx .\cert.pfx -Password <пароль>
+.\native\sign.ps1 -Verify
+```
 ## Дисклеймер
 
 Программа управляет сторонними инструментами (zapret, INCY, tg-ws-proxy) и не изменяет
