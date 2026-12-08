@@ -581,7 +581,29 @@ def command_add_domain(args: argparse.Namespace) -> int:
     return 0 if ok else 2
 
 
+
+def command_mtu(args: argparse.Namespace) -> int:
+    from .zapret_tools import measure_mtu
+
+    value = measure_mtu()
+    print(f"MTU до 1.1.1.1: {value}" if value else "MTU не определён: ICMP заблокирован или нет сети")
+    return 0 if value else 1
+
+
+def command_zapret_version(args: argparse.Namespace) -> int:
+    from .zapret_tools import installed_version, latest_version
+
+    _store, config, _, _ = _build(args)
+    installed = installed_version(config.zapret_dir) or "неизвестно"
+    print(f"Установлен zapret: {installed}")
+    if not args.offline:
+        latest = latest_version() or "не удалось узнать"
+        print(f"Последний релиз: {latest}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
+
 
 
 
@@ -642,6 +664,9 @@ def build_parser() -> argparse.ArgumentParser:
     domain_parser = subparsers.add_parser("add-domain", help="добавить домен в список zapret")
     domain_parser.add_argument("domain", help="домен, например example.com")
     domain_parser.add_argument("--exclude", action="store_true", help="в список исключений")
+    subparsers.add_parser("mtu", help="измерить MTU до 1.1.1.1")
+    version_parser = subparsers.add_parser("zapret-version", help="версия установленного zapret")
+    version_parser.add_argument("--offline", action="store_true", help="без запроса к GitHub")
     subparsers.add_parser("gui", help="графический интерфейс")
     return parser
 
@@ -675,6 +700,8 @@ def main(argv: list[str] | None = None) -> int:
         "update": command_update,
         "conflicts": command_conflicts,
         "add-domain": command_add_domain,
+        "mtu": command_mtu,
+        "zapret-version": command_zapret_version,
         "gui": command_gui,
     }
     try:
