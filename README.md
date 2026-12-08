@@ -14,6 +14,8 @@ Telegram-мостом [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy). В
 
 ![Демо](screenshots/demo.gif)
 
+**Документация (GitHub Pages):** https://sanitardoma.github.io/zapret-native/
+
 ## Зачем это
 
 - **YouTube и Discord перестали открываться** — включите обход DPI: программа сама
