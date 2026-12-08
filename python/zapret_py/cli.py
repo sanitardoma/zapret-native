@@ -602,6 +602,12 @@ def command_zapret_version(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_webui(args: argparse.Namespace) -> int:
+    from .webui import main as web_main
+
+    return web_main(config_path=args.config, zapret_dir=args.zapret)
+
+
 def build_parser() -> argparse.ArgumentParser:
 
 
@@ -667,6 +673,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("mtu", help="измерить MTU до 1.1.1.1")
     version_parser = subparsers.add_parser("zapret-version", help="версия установленного zapret")
     version_parser.add_argument("--offline", action="store_true", help="без запроса к GitHub")
+    subparsers.add_parser("webui", help="web-интерфейс (pywebview)")
     subparsers.add_parser("gui", help="графический интерфейс")
     return parser
 
@@ -702,6 +709,7 @@ def main(argv: list[str] | None = None) -> int:
         "add-domain": command_add_domain,
         "mtu": command_mtu,
         "zapret-version": command_zapret_version,
+        "webui": command_webui,
         "gui": command_gui,
     }
     try:
