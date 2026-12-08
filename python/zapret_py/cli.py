@@ -495,7 +495,53 @@ def command_incy(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def command_ipv6(args: argparse.Namespace) -> int:
+    from . import ipv6
+
+    store, config, _, _ = _build(args)
+    action = args.action or "status"
+    if action in {"on", "off"}:
+        adapter = config.ipv6_disabled_adapter or ipv6.active_adapter()
+        if not adapter:
+            print("Не определён активный адаптер", file=sys.stderr)
+            return 2
+        ok, error = ipv6.set_enabled(adapter, action == "on")
+        if not ok:
+            print(f"Не удалось: {error}", file=sys.stderr)
+            return 2
+        config.ipv6_disabled_adapter = "" if action == "on" else adapter
+        store.save(config)
+        print(f"IPv6 {'включён' if action == 'on' else 'выключен'} на {adapter}")
+        return 0
+    adapter, state = ipv6.status()
+    label = "неизвестно" if state is None else ("включён" if state else "выключен")
+    print(f"IPv6: {adapter or 'адаптер не определён'} — {label}")
+    return 0
+
+
+def command_discord(args: argparse.Namespace) -> int:
+    from .portable import restart_discord
+
+    _store, _config, journal, _ = _build(args)
+    ok, commands = restart_discord(dry_run=bool(getattr(args, "dry_run", False)))
+    for command in commands:
+        print("  " + command)
+    journal.info("Перезапуск Discord: " + ("да" if ok else "клиент не найден"))
+    return 0 if ok else 1
+
+
+def command_portable(args: argparse.Namespace) -> int:
+    from . import portable
+
+    store, _, _, _ = _build(args)
+    print(f"portable: {'да' if portable.is_portable() else 'нет'}")
+    print(f"конфиг: {store.path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
+
 
 
     parser = argparse.ArgumentParser(prog="zapret-py", description="Обход DPI на zapret (Python-порт «Запрета»)")
@@ -542,6 +588,11 @@ def build_parser() -> argparse.ArgumentParser:
     proxy_parser.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
     incy_parser = subparsers.add_parser("incy", help="INCY VPN")
     incy_parser.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+    ipv6_parser = subparsers.add_parser("ipv6", help="IPv6 на активном адаптере")
+    ipv6_parser.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+    discord_parser = subparsers.add_parser("discord", help="перезапуск Discord")
+    discord_parser.add_argument("--dry-run", action="store_true", help="только показать команды")
+    subparsers.add_parser("portable", help="portable-режим и путь конфига")
     subparsers.add_parser("gui", help="графический интерфейс")
     return parser
 
@@ -569,6 +620,9 @@ def main(argv: list[str] | None = None) -> int:
         "quic": command_quic,
         "proxy": command_proxy,
         "incy": command_incy,
+        "ipv6": command_ipv6,
+        "discord": command_discord,
+        "portable": command_portable,
         "gui": command_gui,
     }
     try:

@@ -133,6 +133,7 @@ class Config:
     incy_port: int = 10808
     quic_discord: bool = False
     wizard_done: bool = False
+    ipv6_disabled_adapter: str = ""
 
     def __post_init__(self) -> None:
         self.scan_runs = _as_int(self.scan_runs, 2)
@@ -169,7 +170,11 @@ class ConfigStore:
     """Хранилище конфига с атомарной записью и резервной копией."""
 
     def __init__(self, path: Path | str | None = None):
-        self.path = Path(path) if path else default_config_path()
+        if path is None:
+            from .portable import config_path
+
+            path = config_path()
+        self.path = Path(path)
         self._lock = threading.Lock()
 
     def load(self) -> Config:

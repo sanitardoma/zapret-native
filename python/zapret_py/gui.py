@@ -13,7 +13,8 @@ from .blackbox import BlackBox
 from .checks import run_checks
 from .config import Config, ConfigStore
 from .engine import ZapretEngine, is_admin
-from .health import ConfigHistory, health_breakdown, health_label, health_score
+from .health import ConfigHistory
+from .hotkeys import HotkeyManager, health_breakdown, health_label, health_score
 from .journal import Journal
 from .lanproxy import LanProxy
 from .presets import list_presets
@@ -46,12 +47,15 @@ class App:
         self.history = ConfigHistory(self.data_dir)
         self.blackbox = BlackBox(self.data_dir, journal, lambda: self._state_text())
         self.ticker = Ticker(config, engine, journal)
+        self.hotkeys: HotkeyManager | None = None
         self._build()
+        self._install_hotkeys()
         self._poll()
 
     # ---------- интерфейс ----------
     def _build(self) -> None:
         self.root.title(f"Запрет (Python) {__version__}")
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.geometry("1000x700")
         self.root.configure(bg=BG)
         style = ttk.Style()
@@ -380,6 +384,8 @@ class App:
                     self.scan_progress.configure(text=str(payload))
                 elif kind == "vpn":
                     self._refresh_vpn()
+                elif kind == "hotkey":
+                    self._hotkey_action(str(payload))
                 elif kind == "diagnosis":
                     self._append_info(f"Диагноз: {payload}")
         except queue.Empty:
@@ -393,6 +399,39 @@ class App:
             except Exception as error:  # noqa: BLE001
                 self.journal.warn(f"Сторож Telegram: {error}")
         self.root.after(200, self._poll)
+
+
+    def _install_hotkeys(self) -> None:
+        if not self.config.hotkeys:
+            return
+        bindings: dict[str, object] = {}
+        if self.config.hotkey_bypass:
+            bindings[self.config.hotkey_bypass] = lambda: self.events.put(("hotkey", "toggle"))
+        if self.config.hotkey_discord:
+            bindings[self.config.hotkey_discord] = lambda: self.events.put(("hotkey", "discord"))
+        if not bindings:
+            return
+        self.hotkeys = HotkeyManager(bindings)
+        if not self.hotkeys.start():
+            self.journal.warn("Горячие клавиши не зарегистрированы (заняты другой программой)")
+
+    def on_close(self) -> None:
+        if self.hotkeys is not None:
+            self.hotkeys.stop()
+        if self.config.stop_on_exit:
+            try:
+                self.engine.stop()
+            except Exception as error:  # noqa: BLE001
+                self.journal.warn(f"Остановка при выходе: {error}")
+        self.root.destroy()
+
+    def _hotkey_action(self, action: str) -> None:
+        if action == "toggle":
+            self.on_toggle()
+        elif action == "discord":
+            from .portable import restart_discord
+
+            self._run("перезапускаю Discord…", lambda: restart_discord())
 
     def _refresh_info(self) -> None:
         foreign = self.engine.foreign_pids()
