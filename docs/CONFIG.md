@@ -30,7 +30,7 @@
 | `Autostart`, `AutostartBoot`, `AutoRestart`, `Watchdog*` | автозапуск и сторож |
 | `Hotkeys`, `HotkeyBypass/Vpn/Discord` | горячие клавиши |
 | `Lang`, `Theme` | язык (`ru`/`en`) и тема |
-| `UpdateManifestUrl` | URL манифеста автообновления |
+| `UpdateManifestUrl` | URL манифеста автообновления (пример: `https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest.json`) |
 
 ## Каталоги
 
