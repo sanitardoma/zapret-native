@@ -39,6 +39,11 @@ class App:
         self.engine = engine
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.busy = False
+        self.data_dir = store.path.parent
+        self.telegram = TelegramBridge(config, journal, self.data_dir)
+        self.lan = LanProxy(config, journal)
+        self.history = ConfigHistory(self.data_dir)
+        self.blackbox = BlackBox(self.data_dir, journal, lambda: self._state_text())
         self._build()
         self._poll()
 

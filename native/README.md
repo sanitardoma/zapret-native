@@ -42,6 +42,18 @@ LAN-прокси для телефона, Telegram-мост `tg-ws-proxy`, VPN I
 - Установленный [zapret 2.0.0+](https://github.com/Flowseal/zapret-discord-youtube).
 - Права администратора — только для `on` и `scan` (WinDivert).
 
+## Готовый exe
+
+Собранный `ZapretPython.exe` (Windows x64, без установленного Python) лежит в
+preview-релизе: https://github.com/sanitardoma/zapret-native/releases/tag/python-v0.1.0
+(ассеты `ZapretPython.exe` и `SHA256SUMS-python.txt`).
+
+Собрать самому:
+
+```powershell
+.\native\build.ps1 -Exe
+# результат: native\dist\ZapretPython.exe
+```
 ## Запуск
 
 ```powershell
