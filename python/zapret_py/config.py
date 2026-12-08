@@ -129,6 +129,10 @@ class Config:
     anti_cheat_list: str = ""
     autostart_boot: bool = False
     update_manifest_url: str = ""
+    incy_exe: str = ""
+    incy_port: int = 10808
+    quic_discord: bool = False
+    wizard_done: bool = False
 
     def __post_init__(self) -> None:
         self.scan_runs = _as_int(self.scan_runs, 2)
@@ -144,6 +148,7 @@ class Config:
         self.speed_watch_min_mbps = _as_int(self.speed_watch_min_mbps, 20)
         self.last_speed_mbps = _as_int(self.last_speed_mbps, 0)
         self.config_version = _as_int(self.config_version, 4)
+        self.incy_port = _as_int(self.incy_port, 10808)
         if not self.zapret_dir:
             self.zapret_dir = autodetect_zapret_dir()
         self.scan_runs = max(self.scan_runs, 1)

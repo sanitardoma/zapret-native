@@ -423,7 +423,80 @@ def command_import_csharp(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def command_quic(args: argparse.Namespace) -> int:
+    from . import quic as quic_module
+
+    store, config, _, _ = _build(args)
+    action = args.action or "status"
+    if action == "on":
+        created, commands = quic_module.apply(config.quic_discord)
+        config.quic = True
+        store.save(config)
+        print(f"QUIC-блок: правил {created}")
+        for command in commands:
+            print("  " + command)
+        return 0 if created else 1
+    if action == "off":
+        quic_module.remove()
+        config.quic = False
+        store.save(config)
+        print("QUIC-блок снят")
+        return 0
+    print("QUIC-блок: " + ("активен" if quic_module.active() else "выключен"))
+    return 0
+
+
+def command_proxy(args: argparse.Namespace) -> int:
+    from . import sysproxy
+
+    store, config, _, _ = _build(args)
+    action = args.action or "status"
+    if action == "on":
+        config.proxy_backup = sysproxy.snapshot()
+        ok, error = sysproxy.apply_socks("127.0.0.1", config.incy_port)
+        if ok:
+            config.system_proxy = True
+            store.save(config)
+            print(f"Системный прокси включён: socks=127.0.0.1:{config.incy_port}")
+            return 0
+        print(error, file=sys.stderr)
+        return 2
+    if action == "off":
+        ok, error = sysproxy.restore(config.proxy_backup)
+        config.system_proxy = False
+        store.save(config)
+        print("Прокси возвращён" if ok else f"Не удалось вернуть: {error}", file=sys.stderr if not ok else sys.stdout)
+        return 0 if ok else 2
+    enabled, server = sysproxy.status()
+    print(("включён: " if enabled else "выключен") + server)
+    return 0
+
+
+def command_incy(args: argparse.Namespace) -> int:
+    from .incy import Incy
+
+    _store, config, _, _ = _build(args)
+    incy = Incy(config.incy_exe, config.incy_port)
+    action = args.action or "status"
+    if action == "on":
+        ok, error = incy.start()
+        if not ok:
+            print(error, file=sys.stderr)
+            return 2
+        print(f"INCY запущен на порту {config.incy_port}")
+        return 0
+    if action == "off":
+        incy.stop()
+        print("INCY остановлен")
+        return 0
+    status = incy.status()
+    print(f"INCY: установлен {status['installed']}, работает {status['running']}, порт {status['port']}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
+
 
     parser = argparse.ArgumentParser(prog="zapret-py", description="Обход DPI на zapret (Python-порт «Запрета»)")
     parser.add_argument("--config", help="путь к config.json")
@@ -463,6 +536,12 @@ def build_parser() -> argparse.ArgumentParser:
     autostart.add_argument("--exe", help="путь к exe для автозапуска")
     importer = subparsers.add_parser("import-csharp", help="импорт config.json от C#-версии")
     importer.add_argument("path", help="путь к config.json")
+    quic_parser = subparsers.add_parser("quic", help="QUIC-блок в брандмауэре")
+    quic_parser.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+    proxy_parser = subparsers.add_parser("proxy", help="системный прокси WinINET")
+    proxy_parser.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+    incy_parser = subparsers.add_parser("incy", help="INCY VPN")
+    incy_parser.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
     subparsers.add_parser("gui", help="графический интерфейс")
     return parser
 
@@ -487,6 +566,9 @@ def main(argv: list[str] | None = None) -> int:
         "import-csharp": command_import_csharp,
         "tick": command_tick,
         "autostart": command_autostart,
+        "quic": command_quic,
+        "proxy": command_proxy,
+        "incy": command_incy,
         "gui": command_gui,
     }
     try:
