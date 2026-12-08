@@ -624,8 +624,17 @@ namespace ZapretNative
             check("Домен с дефисом в начале отклонён", ZapretLists.NormalizeDomain("-x.com") == null);
             check("Клавиша Z", Hotkeys.KeyFromLetter("z", 0) == 0x5A);
             check("Клавиша по умолчанию", Hotkeys.KeyFromLetter("1", 7) == 7);
-            var preset = PresetParser.Parse(state.Cfg.ZapretDir, state.Cfg.Preset);
-            check("Разбор текущего пресета", preset.Ok);
+            if (state.Zapret.Installed)
+            {
+                var preset = PresetParser.Parse(state.Cfg.ZapretDir, state.Cfg.Preset);
+                check("Разбор текущего пресета", preset.Ok);
+            }
+            else
+            {
+                // На чистой машине и в CI zapret может быть не установлен:
+                // проверка разбора не должна ронять набор.
+                state.Log.Info("Самопроверка unit: разбор пресета пропущен (zapret не установлен)");
+            }
             check("Драйвер отвечает", !string.IsNullOrEmpty(state.Zapret.DriverState()));
             Loc.Set("en");
             check("DoH состояние читается", NetworkInfo.DohStateFresh() == "включён" || NetworkInfo.DohStateFresh() == "выключен" || NetworkInfo.DohStateFresh() == "не поддерживается системой");
