@@ -1,9 +1,14 @@
 # Сборка и тесты
 
+## Две реализации
+
+- `native/` — Python-версия: `python -m pytest -q`, запуск `py -m zapret_py gui`.
+- `native-csharp/` — C#/WPF-версия (ниже).
+
 ## Сборка
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\native\Build-Native.ps1
+powershell -ExecutionPolicy Bypass -File .\native-csharp\Build-Native.ps1
 ```
 
 Скрипт:
@@ -11,7 +16,7 @@ powershell -ExecutionPolicy Bypass -File .\native\Build-Native.ps1
 2. Компилирует все `native\src\*.cs` с ссылками WPF (`PresentationFramework`, `WindowsBase`,
    `PresentationCore`, `System.Drawing`, `System.Windows.Forms`, `System.Web.Extensions`,
    `System.Security`).
-3. Кладёт `native\bin\ZapretNative.exe` и `config.json`, если его нет.
+3. Кладёт `native-csharp\bin\ZapretNative.exe` и `config.json`, если его нет.
 
 Особенности:
 - файлы `.ps1` должны быть в UTF-8 **с BOM** (PowerShell 5.1 иначе ломает кириллицу);

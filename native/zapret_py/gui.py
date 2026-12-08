@@ -10,7 +10,11 @@ from tkinter import filedialog, messagebox, ttk
 from . import __version__
 from .checks import run_checks
 from .config import Config, ConfigStore
+from .blackbox import BlackBox
 from .engine import ZapretEngine, is_admin
+from .health import ConfigHistory, health_breakdown, health_label, health_score
+from .lanproxy import LanProxy
+from .telegram import TelegramBridge
 from .journal import Journal
 from .presets import list_presets
 from .scanner import Scanner
@@ -92,6 +96,31 @@ class App:
         self.journal_text.configure(yscrollcommand=scroll.set)
         self.journal_text.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+
+        vpn_tab = tk.Frame(notebook, bg=BG, padx=8, pady=10)
+        notebook.add(vpn_tab, text="VPN / Telegram")
+        self.tg_label = tk.Label(vpn_tab, text="", bg=BG, fg=TEXT, anchor="w", justify="left", font=("Consolas", 10))
+        self.tg_label.pack(fill="x", pady=(0, 8))
+        self.tg_link = tk.Entry(vpn_tab, bg=RAISED, fg=TEXT, relief="flat", width=90)
+        self.tg_link.pack(fill="x", pady=(0, 8))
+        row = tk.Frame(vpn_tab, bg=BG)
+        row.pack(fill="x")
+        self._button(row, "Скачать tg-ws-proxy", self.on_tg_download)
+        self._button(row, "Включить мост", self.on_tg_toggle)
+        self._button(row, "Открыть в Telegram", self.on_tg_open)
+        self._button(row, "Копировать ссылку", self.on_tg_copy)
+
+        diag_tab = tk.Frame(notebook, bg=BG, padx=8, pady=10)
+        notebook.add(diag_tab, text="Диагностика")
+        self.health_label = tk.Label(diag_tab, text="", bg=BG, fg=TEXT, anchor="w", justify="left", font=("Segoe UI", 12))
+        self.health_label.pack(fill="x", pady=(0, 8))
+        self.recommend_label = tk.Label(diag_tab, text="", bg=BG, fg=MUTED, anchor="w", justify="left", wraplength=900)
+        self.recommend_label.pack(fill="x", pady=(0, 10))
+        row2 = tk.Frame(diag_tab, bg=BG)
+        row2.pack(fill="x")
+        self._button(row2, "Обновить здоровье", self.on_health)
+        self._button(row2, "Собрать отчёт", self.on_report)
+        self._button(row2, "Чёрный ящик", self.on_blackbox)
 
         settings = tk.Frame(notebook, bg=BG, padx=8, pady=10)
         notebook.add(settings, text="Настройки")
@@ -217,6 +246,77 @@ class App:
 
         self._run("подбираю пресет…", worker)
 
+    def _state_text(self) -> str:
+        return (
+            f"Админ: {is_admin()}\nПапка zapret: {self.config.zapret_dir}\nПресет: {self.config.preset}\n"
+            f"Обход: {'запущен' if self.engine.running else 'остановлен'}\n"
+            f"Драйвер: {self.engine.driver_state()}\nСлужба zapret: {self.engine.service_state()}\n"
+            f"Telegram: {'запущен' if self.telegram.running else 'остановлен'}"
+        )
+
+    def _refresh_vpn(self) -> None:
+        state = "запущен" if self.telegram.running else "остановлен"
+        self.tg_label.configure(
+            text=f"Мост: {state}\nНастроен: {'да' if self.telegram.configured else 'нет'}\n"
+            f"Путь: {self.telegram.exe if self.telegram.configured else 'не скачан'}"
+        )
+        self.tg_link.delete(0, "end")
+        self.tg_link.insert(0, self.config.tg_link or "")
+
+    def _refresh_health(self) -> None:
+        total = len(self.config.targets)
+        ok = min(total, max(0, self.config.last_ok_count))
+        score = health_score(ok, total, 0.0, 0, self.config.last_stability)
+        self.health_label.configure(text=f"Здоровье: {score} ({health_label(score)})\n" + health_breakdown(ok, total, 0.0, 0, self.config.last_stability))
+
+    def on_tg_download(self) -> None:
+        def worker() -> None:
+            ok, error = self.telegram.download()
+            self.store.save(self.config)
+            self.history.capture(self.store.path)
+            self._done(f"tg-ws-proxy: {'скачан' if ok else error}", GREEN if ok else RED)
+            self.events.put(("vpn", None))
+
+        self._run("скачиваю tg-ws-proxy…", worker)
+
+    def on_tg_toggle(self) -> None:
+        def worker() -> None:
+            if self.telegram.running:
+                self.telegram.stop()
+                self._done("мост остановлен", MUTED)
+            else:
+                ok, error = self.telegram.start()
+                self.store.save(self.config)
+                self._done("мост запущен" if ok else error, GREEN if ok else RED)
+            self.events.put(("vpn", None))
+
+        self._run("переключаю мост…", worker)
+
+    def on_tg_open(self) -> None:
+        if not self.telegram.open_link():
+            messagebox.showwarning("Запрет", "Ссылка ещё не получена")
+        self.events.put(("vpn", None))
+
+    def on_tg_copy(self) -> None:
+        if self.config.tg_link:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.config.tg_link)
+            self._done("ссылка скопирована", GREEN)
+        self.events.put(("vpn", None))
+
+    def on_health(self) -> None:
+        self._refresh_health()
+        self._done("здоровье обновлено", TEXT)
+
+    def on_report(self) -> None:
+        path = self.blackbox.dump("по запросу")
+        self._done("отчёт сохранён" if path else "не удалось", GREEN if path else RED)
+        if path:
+            messagebox.showinfo("Запрет", path)
+
+    def on_blackbox(self) -> None:
+        path = self.blackbox.dump("по запросу")
+        self._done("чёрный ящик сохранён" if path else "не удалось", GREEN if path else RED)
     def on_save(self) -> None:
         self.config.zapret_dir = self.zapret_var.get().strip()
         self.config.preset = self.preset_var.get().strip()
@@ -257,6 +357,8 @@ class App:
                     self._fill_scan(*payload)  # type: ignore[misc]
                 elif kind == "progress":
                     self.scan_progress.configure(text=str(payload))
+                elif kind == "vpn":
+                    self._refresh_vpn()
                 elif kind == "diagnosis":
                     self._append_info(f"Диагноз: {payload}")
         except queue.Empty:
@@ -283,6 +385,9 @@ class App:
         self.status_label.configure(text=state, fg=GREEN if self.engine.running else MUTED)
         self.toggle_button.configure(text="Остановить обход" if self.engine.running else "Включить обход")
         self._refresh_journal()
+        if hasattr(self, "tg_label"):
+            self._refresh_vpn()
+            self._refresh_health()
 
     def _refresh_journal(self) -> None:
         self.journal_text.delete("1.0", "end")

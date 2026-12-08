@@ -74,11 +74,13 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 Кнопка «Проверить» скачает ZIP релиза, сверит SHA-256 и установит его с откатом
 на предыдущую версию, если новая не запустится. Формат манифеста — `update-manifest.json`
 в корне репозитория.
-## Python-порт (экспериментальный)
+## Две версии
 
-В папке [`python/`](python/) — порт ядра на Python (конфиг, парсер пресетов, запуск
-winws2, проверки, автоподбор, CLI и tkinter-GUI). Полная версия — C#/WPF выше;
-Python-порт пока без LAN-прокси, Telegram и VPN. Подробности — [python/README.md](python/README.md).
+- **[`native/`](native/)** — Python-версия: обход DPI, проверки, автоподбор, Telegram-мост,
+  LAN-прокси, здоровье, история настроек, чёрный ящик, CLI и tkinter-GUI.
+- **[`native-csharp/`](native-csharp/)** — прежняя C#/WPF-версия 3.13.1: полный набор
+  функций, из неё собран релизный ZIP.
+Подробности — [native/README.md](native/README.md) и [native-csharp/README.md](native-csharp/README.md).
 
 ## Скриншоты
 
@@ -109,8 +111,8 @@ Python-порт пока без LAN-прокси, Telegram и VPN. Подроб�
 
 ```powershell
 # из корня репозитория, Windows PowerShell 5.1
-powershell -ExecutionPolicy Bypass -File .\native\Build-Native.ps1
-# результат: native\bin\ZapretNative.exe
+powershell -ExecutionPolicy Bypass -File .\native-csharp\Build-Native.ps1
+# результат: native-csharp\bin\ZapretNative.exe
 ```
 
 Скрипт использует системный `csc.exe` (.NET Framework 4.8) и ссылки WPF; внешние
@@ -124,7 +126,8 @@ powershell -ExecutionPolicy Bypass -File .\native\ci\build-and-test.ps1
 
 ## Конфигурация
 
-Настройки — `native\bin\config.json` (схема v4), данные и журналы — `native\bin\data\`.
+C#-версия: `native-csharp\bin\config.json` (схема v4), данные — `native-csharp\bin\data\`.
+Python-версия: `%LOCALAPPDATA%\ZapretPy\config.json`, журнал рядом.
 Секреты (пароль LAN-прокси) хранятся в DPAPI, открытый текст удаляется миграцией.
 Описание полей и каталогов — [docs/CONFIG.md](docs/CONFIG.md). Историю настроек можно
 посмотреть и откатить в **Настройки → История настроек**.

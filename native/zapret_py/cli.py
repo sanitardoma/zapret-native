@@ -232,6 +232,156 @@ def command_gui(args: argparse.Namespace) -> int:
     return gui_main(config_path=args.config, zapret_dir=args.zapret)
 
 
+def _context(args: argparse.Namespace):
+    from .blackbox import BlackBox
+    from .health import ConfigHistory
+    from .lanproxy import LanProxy
+    from .telegram import TelegramBridge
+
+    store, config, journal, engine = _build(args)
+    data_dir = store.path.parent
+    return (
+        store,
+        config,
+        journal,
+        engine,
+        TelegramBridge(config, journal, data_dir),
+        LanProxy(config, journal),
+        ConfigHistory(data_dir),
+        BlackBox(data_dir, journal),
+    )
+
+
+def _save(store: ConfigStore, config: Config, history=None) -> None:
+    store.save(config)
+    if history is not None:
+        history.capture(store.path)
+
+
+def command_telegram(args: argparse.Namespace) -> int:
+    store, config, journal, _, telegram, _, history, _ = _context(args)
+    action = args.action or "status"
+    if action == "download":
+        ok, error = telegram.download()
+        if not ok:
+            print(f"Скачивание: {error}", file=sys.stderr)
+            return 2
+        _save(store, config, history)
+        print(f"Скачано: {telegram.exe}")
+        return 0
+    if action == "on":
+        ok, error = telegram.start()
+        if not ok:
+            print(f"Мост не запущен: {error}", file=sys.stderr)
+            return 2
+        _save(store, config, history)
+        print(f"Мост запущен, ссылка: {config.tg_link or 'не найдена'}")
+        return 0
+    if action == "off":
+        telegram.stop()
+        return 0
+    if action == "link":
+        telegram.refresh_link()
+        print(config.tg_link or "ссылка не найдена")
+        return 0 if config.tg_link else 1
+    if action == "open":
+        telegram.refresh_link()
+        return 0 if telegram.open_link() else 2
+    print(f"Мост: {'запущен' if telegram.running else 'остановлен'}")
+    print(f"Настроен: {'да' if telegram.configured else 'нет'}")
+    print(f"Ссылка: {config.tg_link or 'нет'}")
+    return 0
+
+
+def command_lan(args: argparse.Namespace) -> int:
+    store, config, _, _, _, lan, history, _ = _context(args)
+    action = args.action or "status"
+    if action == "on":
+        config.lan_allow_lan = bool(getattr(args, "allow_lan", False))
+        ok, error = lan.start()
+        if not ok:
+            print(f"LAN-прокси: {error}", file=sys.stderr)
+            return 2
+        config.lan_enabled = True
+        _save(store, config, history)
+        print(f"LAN-прокси: {lan.address}, логин {config.lan_user}, пароль {lan.ensure_password()}")
+        return 0
+    if action == "off":
+        lan.stop()
+        config.lan_enabled = False
+        _save(store, config, history)
+        print("LAN-прокси остановлен")
+        return 0
+    if action == "password":
+        print(f"Логин: {config.lan_user}")
+        print(f"Пароль: {lan.ensure_password()}")
+        _save(store, config, history)
+        return 0
+    print(f"LAN-прокси: {'запущен' if lan.running else 'остановлен'}")
+    print(f"Адрес: {lan.address}")
+    print(f"Логин: {config.lan_user}")
+    return 0
+
+
+def command_health(args: argparse.Namespace) -> int:
+    from .health import health_breakdown, health_label, health_score
+
+    _, config, _, _, _, _, _, _ = _context(args)
+    total = len(config.targets)
+    ok = min(total, max(0, config.last_ok_count))
+    score = health_score(ok, total, 0.0, 0, config.last_stability)
+    print(f"Здоровье: {score} ({health_label(score)})")
+    print(health_breakdown(ok, total, 0.0, 0, config.last_stability))
+    return 0
+
+
+def command_history(args: argparse.Namespace) -> int:
+    from .health import ConfigHistory
+
+    store, config, _, _, _, _, history, _ = _context(args)
+    action = args.action or "list"
+    if action == "capture":
+        ConfigHistory._last_capture = 0
+        history.capture(store.path)
+        print("Снимок создан")
+        return 0
+    entries = history.list()
+    if not entries:
+        print("Снимков нет")
+        return 0
+    if action == "restore":
+        if not args.name:
+            print("Укажите номер снимка: --name 0", file=sys.stderr)
+            return 2
+        index = int(args.name)
+        if not 0 <= index < len(entries):
+            print("Нет такого снимка", file=sys.stderr)
+            return 2
+        history.restore(entries[index], store.path)
+        print(f"Восстановлен снимок {entries[index].path.name}")
+        return 0
+    for index, entry in enumerate(entries[:10]):
+        print(f"{index:2}. {entry.path.name}  {ConfigHistory.diff(entry.path, store.path)}")
+    return 0
+
+
+def command_report(args: argparse.Namespace) -> int:
+    store, config, journal, engine, telegram, lan, _, blackbox = _context(args)
+
+    def state() -> str:
+        return (
+            f"Админ: {is_admin()}\nПапка zapret: {config.zapret_dir}\nПресет: {config.preset}\n"
+            f"Обход: {'запущен' if engine.running else 'остановлен'}\nДрайвер: {engine.driver_state()}\n"
+            f"Служба zapret: {engine.service_state()}\nTelegram: {'запущен' if telegram.running else 'остановлен'}\n"
+            f"LAN-прокси: {'запущен' if lan.running else 'остановлен'}"
+        )
+
+    blackbox.state_provider = state
+    path = blackbox.dump("по запросу")
+    print(path or "не удалось сохранить отчёт")
+    return 0 if path else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="zapret-py", description="Обход DPI на zapret (Python-порт «Запрета»)")
     parser.add_argument("--config", help="путь к config.json")
@@ -255,6 +405,16 @@ def build_parser() -> argparse.ArgumentParser:
     cfg = subparsers.add_parser("config", help="показать или изменить настройки")
     cfg.add_argument("--show", action="store_true", help="вывести JSON конфига")
     cfg.add_argument("--set", action="append", help="параметр=значение")
+    telegram = subparsers.add_parser("telegram", help="Telegram-мост tg-ws-proxy")
+    telegram.add_argument("action", nargs="?", choices=["status", "download", "on", "off", "link", "open"], default="status")
+    lan = subparsers.add_parser("lan", help="LAN-прокси для телефона")
+    lan.add_argument("action", nargs="?", choices=["status", "on", "off", "password"], default="status")
+    lan.add_argument("--allow-lan", action="store_true", help="доступ из локальной сети")
+    subparsers.add_parser("health", help="здоровье соединения")
+    history = subparsers.add_parser("history", help="снимки настроек")
+    history.add_argument("action", nargs="?", choices=["list", "capture", "restore"], default="list")
+    history.add_argument("--name", help="номер снимка")
+    subparsers.add_parser("report", help="отчёт «плохо работает»")
     subparsers.add_parser("gui", help="графический интерфейс")
     return parser
 
@@ -271,6 +431,11 @@ def main(argv: list[str] | None = None) -> int:
         "diagnose": command_diagnose,
         "scan": command_scan,
         "config": command_config,
+        "telegram": command_telegram,
+        "lan": command_lan,
+        "health": command_health,
+        "history": command_history,
+        "report": command_report,
         "gui": command_gui,
     }
     try:

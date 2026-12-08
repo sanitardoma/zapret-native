@@ -72,6 +72,16 @@ class Config:
     speed_test_url: str = "https://speed.cloudflare.com/__down?bytes=8000000"
     speed_test_bytes: int = 8_000_000
     targets: list[dict[str, Any]] = field(default_factory=lambda: [dict(item) for item in DEFAULT_TARGETS])
+    tg_exe: str = ""
+    tg_port: int = 1443
+    tg_link: str = ""
+    tg_auto_start: bool = False
+    tg_watchdog: bool = False
+    lan_enabled: bool = False
+    lan_port: int = 10809
+    lan_user: str = "zapret"
+    lan_password_enc: str = ""
+    lan_allow_lan: bool = False
     last_ok_count: int = 0
     last_stability: float = 0.0
     lang: str = "ru"

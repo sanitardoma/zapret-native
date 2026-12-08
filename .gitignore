@@ -24,3 +24,9 @@ desktop.ini
 __pycache__/
 *.pyc
 .pytest_cache/
+
+native-csharp/bin/
+native/build/
+native/dist/
+native/.tmp/
+native/.pytest_cache/
