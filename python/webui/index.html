@@ -64,7 +64,7 @@ input,select{background:var(--panel2);border:1px solid var(--line);color:var(--t
 <body>
 <div class="shell">
   <aside>
-    <div class="brand"><div class="logo">◈</div><div><b>Запрет</b><small>v0.3.3 · python</small></div></div>
+    <div class="brand"><div class="logo">◈</div><div><b>Запрет</b><small>v0.4.0 · python</small></div></div>
     <nav>
       <button class="active" data-view="home"><span class="ico">⌂</span>Главная</button>
       <button data-view="profiles"><span class="ico">▦</span>Профили</button>
@@ -150,6 +150,8 @@ input,select{background:var(--panel2);border:1px solid var(--line);color:var(--t
 <script>
 const titles={home:['Главная','Схема подключения и проверки'],profiles:['Профили','Сеть и время суток'],vpn:['VPN','INCY и Telegram'],diag:['Диагностика','Причины блокировок'],journal:['Журнал','События приложения'],settings:['Настройки','Пресет и папка zapret']};
 let state={};
+const DEMO_STATE={health:87,health_label:"хорошо",ok:12,total:12,mbps:64,ping:42,running:true,preset:"general.bat",zapret_dir:"C:\\zapret-discord-youtube-2.0.0",checks:[{name:"YouTube",ok:true,ms:180},{name:"Discord",ok:true,ms:210},{name:"Google",ok:true,ms:160},{name:"Telegram",ok:true,ms:240}],profiles:{"Дом":"general.bat"},incy_running:false,tg_running:true,log:"12:00:01 [info] Обход включён · general.bat\n12:00:02 [info] Telegram-мост запущен\n12:00:03 [info] Проверки: 12/12"};
+
 document.documentElement.style.zoom = String(1 / (window.devicePixelRatio || 1));
 function api(m,...a){return window.pywebview?window.pywebview.api[m](...a):Promise.resolve(null)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
@@ -158,7 +160,7 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   const [t,s]=titles[b.dataset.view]||['',''];document.getElementById('title').textContent=t;document.getElementById('subtitle').textContent=s;
 });
 async function refresh(){
-  const s=await api('state'); if(!s) return; state=s;
+  const s=(await api('state'))||DEMO_STATE; state=s;
   document.getElementById('score').textContent=s.health??'—';
   document.getElementById('scoreLabel').textContent=s.health_label||'нет данных';
   document.getElementById('scoreText').textContent=`цели ${s.ok}/${s.total} · скорость ${s.mbps} Мбит/с · пинг ${s.ping} мс`;
