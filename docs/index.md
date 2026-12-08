@@ -30,7 +30,7 @@ Telegram-мостом [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy).
 ## Документация
 
 - [Сборка](BUILD.md) · [Конфигурация](CONFIG.md) · [Скриншоты](SCREENSHOTS.md)
-- [Архитектура](../ARCHITECTURE.md) · [Безопасность](../SECURITY.md) · [README](../README.md)
+- [Архитектура](https://github.com/sanitardoma/zapret-native/blob/main/ARCHITECTURE.md) · [Безопасность](https://github.com/sanitardoma/zapret-native/blob/main/SECURITY.md) · [README](https://github.com/sanitardoma/zapret-native#readme)
 
 ## Лицензия
 
