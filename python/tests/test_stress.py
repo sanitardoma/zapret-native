@@ -7,8 +7,6 @@ import socket
 import socketserver
 import threading
 
-import pytest
-
 from zapret_py.checks import CheckResult, SpeedResult
 from zapret_py.config import Config, ConfigStore
 from zapret_py.health import ConfigHistory

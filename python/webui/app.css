@@ -1,0 +1,292 @@
+/* Палитра и базовые стили web-UI.
+   Источник истины — native/src/Theme.cs. Меняем C#, потом этот файл. */
+
+[data-theme="dark"] {
+  --bg: #0D0F13;
+  --sidebar: #11141A;
+  --card: #171B23;
+  --raised: #1C212B;
+  --border: #232A36;
+  --border-strong: #2E3646;
+  --text: #E9EEF6;
+  --text-dim: #9AA7B8;
+  --text-mute: #6C7A8D;
+  --green: #3DDC97;
+  --green-bg: rgba(61, 220, 151, 0.165);
+  --blue: #5B9DFF;
+  --blue-bg: rgba(91, 157, 255, 0.165);
+  --red: #FF7A7A;
+  --red-bg: rgba(255, 122, 122, 0.165);
+  --amber: #F5C451;
+  --amber-bg: rgba(245, 196, 81, 0.149);
+  --hover: #1E2430;
+  --selected: #232B3A;
+  --chip-on: #1F3A2E;
+  --chip-off: #1B2029;
+  --accent-fg: #0C1310;
+  --track: #2A3242;
+}
+
+[data-theme="light"] {
+  --bg: #F4F6FA;
+  --sidebar: #FFFFFF;
+  --card: #FFFFFF;
+  --raised: #F0F3F8;
+  --border: #E3E8F0;
+  --border-strong: #D2D9E4;
+  --text: #101828;
+  --text-dim: #57647A;
+  --text-mute: #8A97A8;
+  --green: #16A34A;
+  --green-bg: #E6F6EC;
+  --blue: #2563EB;
+  --blue-bg: #E8EEFD;
+  --red: #DC2626;
+  --red-bg: #FDEBEC;
+  --amber: #B45309;
+  --amber-bg: #FDF3E2;
+  --hover: #F2F5FA;
+  --selected: #E9EEF7;
+  --chip-on: #DCF3E6;
+  --chip-off: #E7ECF3;
+  --accent-fg: #FFFFFF;
+  --track: #D7DEE9;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+body {
+  font-family: "Segoe UI", "Segoe UI Variable Text", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.32;
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+  cursor: default;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.root {
+  display: flex;
+  height: 100%;
+}
+
+.side {
+  width: 232px;
+  flex: 0 0 232px;
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.nav-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.hdr {
+  height: 64px;
+  flex: 0 0 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  padding: 0 12px 0 24px;
+}
+
+.hdr-title {
+  flex: 1;
+  min-width: 0;
+  cursor: default;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 24px 18px 24px;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 8px;
+}
+
+/* Полоса прокрутки WPF по умолчанию: светлая, 12.5 DIP — как в C#-окне. */
+.content::-webkit-scrollbar {
+  width: 12.5px;
+}
+
+.content::-webkit-scrollbar-track {
+  background: #F0F0F0;
+}
+
+.content::-webkit-scrollbar-thumb {
+  background: #CDCDCD;
+  border: 1px solid #B8B8B8;
+}
+
+.content::-webkit-scrollbar-thumb:hover {
+  background: #BFBFBF;
+}
+
+.content::-webkit-scrollbar-button {
+  display: none;
+}
+
+svg {
+  display: block;
+  overflow: visible;
+}
+
+.click {
+  cursor: pointer;
+}
+
+.hov:hover {
+  background: var(--hover) !important;
+}
+
+.hov-card:hover {
+  background: var(--card) !important;
+}
+
+.hov-red:hover {
+  background: var(--red-bg) !important;
+}
+
+.hov-blue:hover {
+  background: var(--blue-bg) !important;
+}
+
+.hov-red:hover svg * {
+  stroke: var(--red) !important;
+}
+
+.hov-hover:hover svg * {
+  stroke: var(--text) !important;
+}
+
+input,
+textarea {
+  font-family: inherit;
+  outline: none;
+  user-select: text;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-mute);
+}
+
+input:focus,
+textarea:focus {
+  border-color: var(--border-strong) !important;
+}
+
+::selection {
+  background: var(--blue);
+  color: #fff;
+}
+
+.sel {
+  user-select: text;
+  cursor: text;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Оверлеи: мастер первого запуска и командная палитра */
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+
+.dialog {
+  background: var(--card);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 22px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+}
+
+.palette-input {
+  width: 100%;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 15px;
+  padding: 8px 10px;
+}
+
+.palette-input:focus {
+  border-color: #0078D7 !important;
+}
+
+.palette-list {
+  scrollbar-width: auto;
+}
+
+.palette-list::-webkit-scrollbar {
+  width: 12.5px;
+}
+
+.palette-list::-webkit-scrollbar-track {
+  background: #F0F0F0;
+}
+
+.palette-list::-webkit-scrollbar-thumb {
+  background: #CDCDCD;
+  border: 1px solid #B8B8B8;
+}
+
+.palette-item {
+  white-space: pre-wrap;
+  font-size: 13.5px;
+  line-height: 1.35;
+  padding: 6px 4px;
+  border: 1px solid transparent;
+}

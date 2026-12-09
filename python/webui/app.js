@@ -1,0 +1,258 @@
+/* Рантайм web-UI: мост к Python, опрос состояния и события.
+   Структура дерева приходит из Python (порт native/src/Screens.cs),
+   здесь только доставка кликов, ввод и точечное обновление статусов. */
+(function () {
+  "use strict";
+
+  var app = document.getElementById("app");
+  var pending = null;
+
+  function api() {
+    return window.pywebview && window.pywebview.api ? window.pywebview.api : null;
+  }
+
+  /* Окно создаётся в физических пикселях (DIP × DPI), поэтому CSS-пиксель
+     уже равен WPF DIP: масштабировать страницу не нужно. */
+  function zoom() {}
+
+  function scrollTop() {
+    var el = document.querySelector(".content");
+    return el ? el.scrollTop : 0;
+  }
+
+  function apply(doc, keepScroll) {
+    if (!doc || !doc.html) return;
+    var top = keepScroll ? scrollTop() : 0;
+    document.documentElement.dataset.theme = doc.theme || "dark";
+    app.innerHTML = doc.html;
+    var content = document.querySelector(".content");
+    if (content) content.scrollTop = top;
+    var input = document.getElementById("paletteInput");
+    if (input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }
+
+  async function render(keepScroll) {
+    var p = api();
+    if (!p) return;
+    try {
+      apply(await p.render(), keepScroll);
+    } catch (e) {
+      /* окно закрывается — молча */
+    }
+  }
+
+  function patch(snap) {
+    if (!snap) return;
+    if (snap.text) {
+      for (var key in snap.text) {
+        var el = document.querySelector('[data-k="' + key + '"]');
+        if (el && el.textContent !== snap.text[key]) el.textContent = snap.text[key];
+      }
+    }
+    if (snap.color) {
+      for (var ckey in snap.color) {
+        var cel = document.querySelector('[data-k="' + ckey + '"]');
+        if (cel) cel.style.color = snap.color[ckey];
+      }
+    }
+    if (snap.fg) {
+      for (var fkey in snap.fg) {
+        var fel = document.querySelector('[data-k="' + fkey + '"]');
+        if (fel) fel.style.color = snap.fg[fkey];
+      }
+    }
+    if (snap.bg) {
+      for (var bkey in snap.bg) {
+        var bel = document.querySelector('[data-k="' + bkey + '"]');
+        if (bel) bel.style.background = snap.bg[bkey];
+      }
+    }
+    if (snap.border) {
+      for (var rkey in snap.border) {
+        var rel = document.querySelector('[data-k="' + rkey + '"]');
+        if (rel) rel.style.borderColor = snap.border[rkey];
+      }
+    }
+    if (snap.stroke) {
+      for (var skey in snap.stroke) {
+        var sel = document.querySelector('[data-k="' + skey + '"]');
+        if (!sel) continue;
+        var shapes = sel.tagName === "svg" ? sel.querySelectorAll("path") : sel.querySelectorAll("svg path");
+        for (var i = 0; i < shapes.length; i++) shapes[i].setAttribute("stroke", snap.stroke[skey]);
+      }
+    }
+    if (snap.value) {
+      for (var vkey in snap.value) {
+        var vel = document.querySelector('[data-k="' + vkey + '"]');
+        if (vel && vel.value !== snap.value[vkey]) vel.value = snap.value[vkey];
+      }
+    }
+    if (snap.width) {
+      for (var wkey in snap.width) {
+        var wel = document.querySelector('[data-k="' + wkey + '"]');
+        if (wel) wel.style.width = snap.width[wkey];
+      }
+    }
+    if (snap.hidden) {
+      for (var h = 0; h < snap.hidden.length; h++) {
+        var hel = document.querySelector('[data-k="' + snap.hidden[h] + '"]');
+        if (hel) hel.classList.add("hidden");
+      }
+    }
+    if (snap.shown) {
+      for (var s = 0; s < snap.shown.length; s++) {
+        var sh = document.querySelector('[data-k="' + snap.shown[s] + '"]');
+        if (sh) sh.classList.remove("hidden");
+      }
+    }
+  }
+
+  async function call(name, args) {
+    var p = api();
+    if (!p) return null;
+    if (pending) return pending;
+    try {
+      pending = p.call(name, args || []);
+      var res = await pending;
+      pending = null;
+      if (res && res.error) {
+        toast(res.error);
+        return res;
+      }
+      if (res && res.render) {
+        await render(false);
+      } else if (res && res.keep_scroll) {
+        await render(true);
+      }
+      if (res && res.snap) patch(res.snap);
+      return res;
+    } catch (e) {
+      pending = null;
+      return null;
+    }
+  }
+
+  function toast(message) {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.toast) {
+      window.pywebview.api.toast(message).catch(function () {});
+    }
+  }
+
+  app.addEventListener("click", function (e) {
+    var el = e.target.closest("[data-a]");
+    if (!el) return;
+    e.preventDefault();
+    var args = [];
+    if (el.dataset.args) {
+      try {
+        args = JSON.parse(el.dataset.args);
+      } catch (err) {
+        args = [];
+      }
+    }
+    call(el.dataset.a, args);
+  });
+
+  app.addEventListener("input", function (e) {
+    var el = e.target.closest("[data-in]");
+    if (!el) return;
+    clearTimeout(el._timer);
+    el._timer = setTimeout(function () {
+      var p = api();
+      if (p) p.call("set_text", [el.dataset.in, el.value]).catch(function () {});
+    }, 350);
+  });
+
+  app.addEventListener("change", function (e) {
+    var el = e.target.closest("[data-ch]");
+    if (!el) return;
+    var p = api();
+    if (p) p.call("set_text", [el.dataset.ch, el.value]).catch(function () {});
+  });
+
+  var dragStart = null;
+  app.addEventListener("mousedown", function (e) {
+    var el = e.target.closest("[data-drag]");
+    if (!el || e.button !== 0) return;
+    dragStart = { x: e.screenX, y: e.screenY, moved: false };
+    var p = api();
+    if (p) p.call("drag_begin", []).catch(function () {});
+  });
+
+  document.addEventListener("mousemove", function (e) {
+    if (!dragStart) return;
+    if (Math.abs(e.screenX - dragStart.x) > 3 || Math.abs(e.screenY - dragStart.y) > 3) dragStart.moved = true;
+  });
+
+  document.addEventListener("mouseup", function () {
+    dragStart = null;
+  });
+
+  app.addEventListener("dblclick", function (e) {
+    if (!e.target.closest("[data-drag]")) return;
+    call("maximize", []);
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
+      e.preventDefault();
+      call("show_palette", []);
+    } else if (e.key === "Escape") {
+      call("escape", []);
+    } else if (e.target && e.target.id === "paletteInput") {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        call("palette_enter", []);
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        call("palette_move", [e.key === "ArrowDown" ? 1 : -1]);
+      }
+    }
+  });
+
+  var paletteTimer = null;
+  document.addEventListener("input", function (e) {
+    if (!e.target || e.target.id !== "paletteInput") return;
+    clearTimeout(paletteTimer);
+    var value = e.target.value;
+    paletteTimer = setTimeout(function () {
+      call("palette_filter", [value]);
+    }, 120);
+  });
+
+  async function tick() {
+    var p = api();
+    if (!p) return;
+    try {
+      var snap = await p.tick();
+      patch(snap);
+      if (snap && snap.render) await render(true);
+    } catch (e) {
+      /* окно закрывается */
+    }
+  }
+
+  async function boot() {
+    zoom();
+    window.addEventListener("resize", function () {
+      var p = api();
+      if (p) p.call("resized", []).catch(function () {});
+    });
+    await render(false);
+    setInterval(tick, 1000);
+    var p = api();
+    if (p) p.call("ready", []).catch(function () {});
+  }
+
+  if (window.pywebview) {
+    boot();
+  } else {
+    window.addEventListener("pywebviewready", boot);
+    setTimeout(function () {
+      if (!window.pywebview) boot();
+    }, 900);
+  }
+})();

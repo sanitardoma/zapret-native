@@ -1,12 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+# Web-интерфейс лежит отдельными файлами — кладём папку внутрь exe.
+# pywebview выбирает платформу в рантайме, поэтому его подмодули перечислены явно.
 
 a = Analysis(
     ['app.py'],
     pathex=['.'],
     binaries=[],
-    datas=[],
-    hiddenimports=[],
+    datas=[('webui', 'webui')],
+    hiddenimports=[
+        'pystray._win32',
+        'PIL.Image',
+        'webview.platforms.winforms',
+        'webview.platforms.edgechromium',
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

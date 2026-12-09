@@ -69,12 +69,12 @@ def autodetect_zapret_dir() -> str:
 @dataclass
 class Config:
     zapret_dir: str = ""
-    preset: str = "general.bat"
+    preset: str = ""
     presets: list[str] = field(default_factory=list)
     auto_scan: bool = True
     scan_runs: int = 2
     scan_candidates: int = 0
-    check_timeout: int = 8
+    check_timeout: int = 6
     check_attempts: int = 2
     tls_mode: str = "12"
     speed_test_url: str = "https://speed.cloudflare.com/__down?bytes=8000000"
@@ -94,35 +94,57 @@ class Config:
     last_stability: float = 0.0
     lang: str = "ru"
     config_version: int = 4
+    mode: str = "dpi"
+    scenario: str = "auto"
+    theme: str = "dark"
+    mtu: int = 0
+    window_width: int = 1180
+    window_height: int = 780
+    speed_history: list[dict[str, Any]] = field(default_factory=list)
+    scan_history: list[dict[str, Any]] = field(default_factory=list)
+    restart_discord_on_switch: bool = True
+    rollback_on_worse: bool = True
+    previous_preset: str = ""
+    autostart: bool = False
+    auto_restart: bool = False
+    zapret_latest_version: str = ""
+    last_scan_at: float = 0.0
+    scan_budget_seconds: int = 600
+    check_zapret_updates: bool = True
+    profiles: dict[str, bool] = field(default_factory=dict)
+    servers: list[dict[str, Any]] = field(default_factory=list)
+    tg_enabled: bool = False
+    tg_args: str = ""
+    lan_password: str = ""
     quic: bool = False
-    discord_udp: bool = False
-    ru_direct: bool = False
+    discord_udp: bool = True
+    ru_direct: bool = True
     start_minimized: bool = False
     start_bypass: bool = False
-    stop_on_exit: bool = False
-    watchdog: bool = False
-    watchdog_restarts: int = 0
+    stop_on_exit: bool = True
+    watchdog: bool = True
+    watchdog_restarts: int = 3
     system_proxy: bool = False
     proxy_backup: str = ""
-    direct_winws: bool = True
+    direct_winws: bool = False
     extra_args: str = ""
     schedule_enabled: bool = False
     schedule_on: str = "08:00"
     schedule_off: str = "23:30"
     schedule_on2: str = ""
     schedule_off2: str = ""
-    hotkeys: bool = False
-    hotkey_bypass: str = "Ctrl+Alt+B"
-    hotkey_vpn: str = "Ctrl+Alt+V"
-    hotkey_discord: str = "Ctrl+Alt+D"
-    net_profiles_enabled: bool = False
+    hotkeys: bool = True
+    hotkey_bypass: str = "Z"
+    hotkey_vpn: str = "V"
+    hotkey_discord: str = "D"
+    net_profiles_enabled: bool = True
     network_presets: dict[str, str] = field(default_factory=dict)
     fingerprint_presets: dict[str, str] = field(default_factory=dict)
     hour_presets: dict[str, str] = field(default_factory=dict)
     time_of_day_presets: bool = False
-    speed_watch: bool = False
-    speed_watch_minutes: int = 30
-    speed_watch_min_mbps: int = 20
+    speed_watch: bool = True
+    speed_watch_minutes: int = 10
+    speed_watch_min_mbps: int = 5
     last_speed_mbps: int = 0
     last_speed_at: float = 0.0
     anti_cheat_pause: bool = False
@@ -232,7 +254,7 @@ CSHARP_FIELDS = {
     "Quic": "quic",
     "DiscordUdp": "discord_udp",
     "RuDirect": "ru_direct",
-    "Autostart": "autostart_boot",
+    "Autostart": "autostart",
     "StartMinimized": "start_minimized",
     "StartBypass": "start_bypass",
     "StopOnExit": "stop_on_exit",
@@ -272,10 +294,29 @@ CSHARP_FIELDS = {
     "ConfigVersion": "config_version",
     "LastOkCount": "last_ok_count",
     "LastStability": "last_stability",
-    "ScanBudgetSeconds": None,
-    "LastScanAt": None,
-    "SpeedHistory": None,
-    "ScanHistory": None,
+    "Mode": "mode",
+    "Scenario": "scenario",
+    "Theme": "theme",
+    "Mtu": "mtu",
+    "WindowWidth": "window_width",
+    "WindowHeight": "window_height",
+    "SpeedHistory": "speed_history",
+    "ScanHistory": "scan_history",
+    "RestartDiscordOnSwitch": "restart_discord_on_switch",
+    "RollbackOnWorse": "rollback_on_worse",
+    "PreviousPreset": "previous_preset",
+    "AutoRestart": "auto_restart",
+    "CheckZapretUpdates": "check_zapret_updates",
+    "Profiles": "profiles",
+    "Servers": "servers",
+    "TgArgs": "tg_args",
+    "TgEnabled": "tg_enabled",
+    "LanProxyPassword": "lan_password",
+    "LastScanAt": "last_scan_at",
+    "ScanBudgetSeconds": "scan_budget_seconds",
+    "WizardDone": "wizard_done",
+    "Lang": "lang",
+    "QuicDiscord": "quic_discord",
 }
 
 

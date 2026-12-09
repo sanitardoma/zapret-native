@@ -59,7 +59,10 @@ def test_config_invalid_json(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     path.write_text("{ broken", encoding="utf-8")
     loaded = ConfigStore(path).load()
-    assert loaded.preset == "general.bat"
+    # Как в C#: по умолчанию пресет не выбран, его подставляет скан папки zapret.
+    assert loaded.preset == ""
+    assert loaded.check_timeout == 6
+    assert loaded.discord_udp is True
 
 
 def test_scan_runs_clamped() -> None:

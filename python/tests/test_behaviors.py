@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from zapret_py.behaviors import anti_cheat_hits, in_schedule_window, parse_time, Ticker
+from zapret_py.behaviors import Ticker, anti_cheat_hits, in_schedule_window, parse_time
 from zapret_py.config import Config, config_from_csharp
 from zapret_py.journal import Journal
 

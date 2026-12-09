@@ -1,155 +1,1886 @@
-"""Web-интерфейс «Запрета» на pywebview: макет C#-версии, мост к Python-ядру."""
+"""Web-интерфейс «Запрета» на pywebview: порт native/src/MainWindow.cs и App.
+
+Правило паритета: сначала правим C#-версию, потом этот файл. Дерево интерфейса
+строится в Python (webui_kit + webui_screens), JS отвечает только за события,
+опрос состояния и точечное обновление — как DispatcherTimer в WPF.
+"""
 from __future__ import annotations
 
-import webbrowser
+import ctypes
+import json
+import os
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from . import __version__
+from . import webui_dialogs as dialogs
+from . import webui_kit as k
+from . import webui_screens as screens
+from . import webui_shell as shell
 from .checks import run_checks
-from .config import ConfigStore
+from .config import Config, ConfigStore
 from .engine import ZapretEngine, is_admin
-from .health import health_label, health_score
+from .health import health_breakdown, health_label, health_score
 from .journal import Journal
+from .lanproxy import LanProxy
 from .presets import list_presets
+from .webui_profiles import PROFILES as PROFILES_INDEX
 
-HTML = Path(__file__).resolve().parent.parent / "webui" / "index.html"
+def _assets_dir() -> Path:
+    """Папка webui: рядом с исходниками или внутри собранного exe (PyInstaller)."""
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", ".")) / "webui"
+    return Path(__file__).resolve().parent.parent / "webui"
 
 
-class Api:
-    def __init__(self, store: ConfigStore, config, journal: Journal, engine: ZapretEngine):
+def _asset(name: str) -> str:
+    return (_assets_dir() / name).read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- Подбор пресета
+@dataclass
+class ScanRow:
+    preset: str
+    ok: int = 0
+    total: int = 0
+    ping: int = 0
+    mbps: float = 0.0
+    runs: int = 0
+    stability: float = 0.0
+    error: str = ""
+
+
+class ScanView:
+    """Состояние подбора пресета: как Scanner.cs (Running, Step, Done, Best)."""
+
+    def __init__(self, state: UiState):
+        self.state = state
+        self.running = False
+        self.step = ""
+        self.done = 0
+        self.total = 0
+        self.best = ""
+        self.error = ""
+        self.finished_at: datetime | None = None
+        self.results: list[ScanRow] = []
+        self.revision = 0
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self.running = True
+        self.done = 0
+        self.total = 0
+        self.best = ""
+        self.error = ""
+        self.results = []
+        self.step = "Готовлю список пресетов…"
+        self.revision += 1
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        scanner = self.state.scanner
+        try:
+            def progress(preset: str, index: int, count: int) -> None:
+                self.step = f"Пресет {preset} ({index} из {count})"
+                self.done = index - 1
+                self.total = count
+                self.revision += 1
+
+            scanner.scan(progress=progress)
+            self.results = [
+                ScanRow(
+                    preset=item.preset, ok=item.ok, total=item.total, ping=item.ping,
+                    mbps=item.mbps, runs=item.runs, stability=item.stability, error=item.error,
+                )
+                for item in scanner.results
+            ]
+            self.best = scanner.best
+            self.done = len(self.results)
+            self.total = max(self.total, len(self.results))
+            if self.best:
+                self.state.remember_scan_result(self.best)
+            elif not self.results:
+                self.error = "не удалось проверить"
+        except RuntimeError as error:
+            self.error = str(error)
+            self.state.journal.warn(f"Подбор пресета: {error}")
+        except Exception as error:  # noqa: BLE001 - подбор не должен ронять окно
+            self.error = str(error)
+            self.state.journal.error(f"Подбор пресета не удался: {error}")
+        finally:
+            self.running = False
+            self.finished_at = datetime.now()
+            self.revision += 1
+
+    def cancel(self) -> None:
+        self.state.scanner.cancel()
+
+    def percent(self) -> float:
+        return 100.0 * self.done / self.total if self.total else 0.0
+
+    def step_text(self) -> str:
+        if self.running:
+            return self.step or "Подбираю пресет…"
+        if self.finished_at is not None:
+            return "Последний подбор: {} · пресетов {}".format(
+                self.finished_at.strftime("%H:%M"), self.done)
+        return "Ещё не запускался"
+
+    def best_text(self) -> str:
+        if not self.best:
+            return self.error
+        row = next((item for item in self.results if item.preset.lower() == self.best.lower()), None)
+        if row is None:
+            return "Лучший: " + self.best
+        return (f"Лучший: {row.preset} · {row.ok} из {row.total} · пинг {row.ping} мс · "
+                f"{row.mbps:.1f} Мбит/с · стабильность {round(row.stability * 100)}%")
+
+
+class ChecksView:
+    """Результаты проверок и подсказка над списком (DashboardScreen.RenderResults)."""
+
+    def __init__(self):
+        self.results: list[dict[str, Any]] = []
+        self.running = False
+        self.revision = 0
+
+    def __iter__(self):
+        return iter(self.results)
+
+    def __len__(self) -> int:
+        return len(self.results)
+
+    def hint(self) -> str:
+        if self.running:
+            return "Проверяю…"
+        if not self.results:
+            return "Проверка ещё не запускалась"
+        ok = sum(1 for item in self.results if item["ok"])
+        return f"{ok} из {len(self.results)} доступны"
+
+
+# ---------------------------------------------------------------- Состояние
+class UiState:
+    """Аналог App из Engine.cs: конфиг, движок, журнал и вычисленные тексты."""
+
+    # pywebview обходит атрибуты js_api и заходит в .NET-объекты окна: помечаем
+    # состояние несериализуемым, чтобы обход прекращался на нём.
+    _serializable = False
+
+    def __init__(self, store: ConfigStore, config: Config, journal: Journal,
+                 engine: ZapretEngine, scanner, incy, telegram):
         self.store = store
         self.config = config
         self.journal = journal
         self.engine = engine
+        self.scanner = scanner
+        self.incy = incy
+        self.tg = telegram
+        self.checks = ChecksView()
+        self.scan = ScanView(self)
+        self.lan = LanProxy(config, journal)
+        self.screen = "home"
+        self.maximized = False
         self.window = None
-        self._checks: list[dict] = []
+        self._scan_shown = -1
+        self._cache: dict[str, tuple[float, Any]] = {}
+        self._save_failed = False
+        self._diagnosis: dict[str, Any] | None = None
+        self._journal_filter = "all"
+        self._journal_search = ""
+        self._domain_input = ""
+        self.palette_open = False
+        self.palette_query = ""
+        self.palette_index = 0
+        self.wizard_open = False
+        self.wizard_step = 0
 
-    def state(self) -> dict:
-        total = len(self.config.targets)
-        ok = min(total, max(0, self.config.last_ok_count))
-        score = health_score(ok, total, 0.0, 0, self.config.last_stability)
+    # --- базовые свойства
+    @property
+    def version(self) -> str:
+        return __version__
+
+    @property
+    def theme(self) -> str:
+        return "light" if str(getattr(self.config, "theme", "dark")) == "light" else "dark"
+
+    @property
+    def incy_port(self) -> int:
+        try:
+            return int(getattr(self.config, "incy_port", 10808))
+        except (TypeError, ValueError):
+            return 10808
+
+    @property
+    def elevated(self) -> bool:
+        return is_admin()
+
+    def mode_text(self) -> str:
+        if self.engine.running and self.incy.running:
+            return "Обход DPI + VPN"
+        if self.engine.running:
+            return "Обход DPI"
+        if self.incy.running:
+            return "VPN"
+        return "Прямой путь"
+
+    def pill_sub_text(self) -> str:
+        if self.scan.running:
+            return "запуск обхода…"
+        if self.engine.running:
+            return "обход включён"
+        if self.incy.running:
+            return "только VPN"
+        return "обход выключен"
+
+    # --- здоровье (HealthScore.Compute)
+    def health(self) -> dict[str, Any]:
+        targets = self.config.targets or []
+        total = len(targets)
+        ok = max(0, min(total, int(getattr(self.config, "last_ok_count", 0) or 0)))
+        samples = self.speed_samples()
+        speed = samples[0][0] if samples else 0.0
+        ping = 0
+        history = getattr(self.config, "scan_history", None) or []
+        if history:
+            ping = int(history[0].get("ping", 0) or 0)
+        stability = float(getattr(self.config, "last_stability", 0.0) or 0.0)
+        if stability <= 0 and history:
+            stability = float(history[0].get("stability", 0.0) or 0.0)
+        has_data = ok > 0 or speed > 0
+        score = health_score(ok, total, speed, ping, stability)
         return {
-            "version": __version__,
-            "running": self.engine.running,
-            "preset": self.config.preset,
-            "zapret_dir": self.config.zapret_dir,
+            "score": score,
+            "label": health_label(score),
+            "breakdown": health_breakdown(ok, total, speed, ping, stability),
+            "has_data": has_data,
             "ok": ok,
             "total": total,
-            "mbps": self.config.last_speed_mbps,
-            "ping": 0,
-            "health": score,
-            "health_label": health_label(score),
-            "checks": self._checks,
-            "profiles": self.config.network_presets,
-            "incy_running": False,
-            "tg_running": False,
-            "log": "\n".join(f"{stamp} [{level}] {text}" for stamp, level, text in self.journal.snapshot(80)),
-            "admin": is_admin(),
+            "mbps": speed,
+            "ping": ping,
+            "stability": stability,
         }
 
-    def toggle(self) -> dict:
+    def speed_samples(self) -> list[tuple[float, Any]]:
+        result = []
+        for item in (getattr(self.config, "speed_history", None) or [])[:40]:
+            if not isinstance(item, dict):
+                continue
+            stamp = item.get("at")
+            when = datetime.fromtimestamp(stamp) if isinstance(stamp, (int, float)) else datetime.now()
+            result.append((float(item.get("mbps", 0) or 0), when))
+        if not result and getattr(self.config, "last_speed_mbps", 0):
+            stamp = getattr(self.config, "last_speed_at", 0) or 0
+            when = datetime.fromtimestamp(stamp) if stamp else datetime.now()
+            result.append((float(self.config.last_speed_mbps), when))
+        return result
+
+    def remember_scan_result(self, preset: str) -> None:
+        row = next((item for item in self.scan.results if item.preset.lower() == preset.lower()), None)
+        if row is None:
+            return
+        self.config.preset = preset
+        self.config.last_stability = row.stability
+        history = getattr(self.config, "scan_history", None)
+        if not isinstance(history, list):
+            history = []
+            self.config.scan_history = history
+        history.insert(0, {
+            "at": time.time(), "preset": row.preset, "ok": row.ok, "total": row.total,
+            "ping": row.ping, "mbps": row.mbps, "stability": row.stability,
+        })
+        del history[10:]
+        self.save()
+
+    def save(self) -> None:
+        try:
+            self.store.save(self.config)
+            self._save_failed = False
+        except OSError as error:
+            self._save_failed = True
+            self.journal.warn(f"Настройки не сохранены: {error}")
+
+    # --- проверки
+    def checks_hint(self) -> str:
+        return self.checks.hint()
+
+    @property
+    def checks_list(self) -> list[dict[str, Any]]:
+        return self.checks.results
+
+    def start_checks(self, discord_only: bool = False) -> None:
+        if self.checks.running:
+            return
+        self.checks.running = True
+        self.checks.revision += 1
+        threading.Thread(target=self._run_checks, args=(discord_only,), daemon=True).start()
+
+    def _run_checks(self, discord_only: bool) -> None:
+        targets = self.effective_targets()
+        if discord_only:
+            targets = [item for item in targets if "discord" in str(item.get("name", "")).lower()]
+        try:
+            results = run_checks(targets, self.config.check_timeout, self.config.check_attempts,
+                                 self.config.tls_mode)
+        except Exception as error:  # noqa: BLE001 - проверка не должна ронять окно
+            self.journal.warn(f"Проверки не выполнены: {error}")
+            self.checks.running = False
+            self.checks.revision += 1
+            return
+        rows = []
+        for item in results:
+            rows.append({
+                "name": item.name, "ok": item.ok, "ms": item.ms,
+                "cause": getattr(item, "cause", ""), "error": getattr(item, "error", ""),
+            })
+            detail = "ок" if item.ok else (getattr(item, "cause", "") or "сеть")
+            self.journal.info(f"Проверка {item.name}: {detail}")
+        ok = sum(1 for item in results if item.ok)
+        self.journal.info(f"Проверки: {ok} из {len(results)} доступны")
+        self.checks.results = rows
+        self.checks.running = False
+        self.config.last_ok_count = ok
+        self.save()
+        self.checks.revision += 1
+
+    def effective_targets(self) -> list[dict[str, Any]]:
+        """CheckEngine.WithEssentials: базовые цели плюс Discord, если его нет."""
+        targets = [dict(item) for item in (self.config.targets or [])]
+        names = {str(item.get("name", "")).lower() for item in targets}
+        if not any("discord" in name for name in names):
+            targets.append({"name": "Discord", "url": "https://discord.com", "kind": "http"})
+        return targets
+
+    # --- сценарии
+    def scenario_preset(self, scenario: str) -> str:
+        presets = list(self.config.presets) or list_presets(self.config.zapret_dir)
+        if not presets:
+            return ""
+        marker = {"games": "ALT", "stream": "FAKE TLS AUTO", "max": "EXP"}.get(scenario, "")
+        if marker:
+            for name in presets:
+                if marker.lower() in name.lower():
+                    return name
+        for name in presets:
+            if name.lower() == "general.bat":
+                return name
+        return presets[0]
+
+    def apply_scenario(self, scenario: str) -> None:
+        self.config.scenario = scenario
+        self.config.quic = scenario == "max"
+        self.config.discord_udp = True
+        preset = self.scenario_preset(scenario)
+        if preset:
+            self.config.preset = preset
+            if self.engine.running and self.elevated:
+                self.engine.start(preset)
+        self.journal.info("Сценарий: {}{}".format(scenario_title(scenario),
+                                              " · пресет " + preset if preset else ""))
+        self.save()
+
+    # --- обход и VPN
+    def toggle_bypass(self) -> str:
+        if not self.elevated:
+            return "Запуск обхода требует прав администратора: перезапустите программу от имени администратора"
+        if self.scan.running:
+            self.journal.info("Идёт подбор пресета — дождитесь результата")
+            return ""
         if self.engine.running:
             self.engine.stop()
-            return {"running": False}
-        if not is_admin():
-            return {"error": "нужны права администратора"}
-        started, error = self.engine.start(self.config.preset)
+            self.save()
+            return ""
+        if self.config.auto_scan and len(self.config.presets) > 1:
+            self.scan.start()
+            return ""
+        preset = self.config.preset or self.scenario_preset(self.config.scenario)
+        started, error = self.engine.start(preset)
         if not started:
-            return {"error": error}
-        self.engine.wait_driver(8)
-        self.store.save(self.config)
-        return {"running": self.engine.running}
+            return error
+        self.save()
+        return ""
 
-    def check(self) -> list[dict]:
-        results = run_checks(self.config.targets, self.config.check_timeout, self.config.check_attempts, self.config.tls_mode)
-        self._checks = [{"name": item.name, "ok": item.ok, "ms": item.ms, "cause": item.cause} for item in results]
-        self.config.last_ok_count = sum(1 for item in results if item.ok)
-        self.store.save(self.config)
-        return self._checks
+    def toggle_vpn(self) -> str:
+        if self.incy.running:
+            self.incy.stop()
+            return ""
+        started, error = self.incy.start()
+        if not started:
+            return error
+        return ""
 
-    def diagnose(self) -> str:
-        from .cli import _recommend
+    def stop_all(self) -> None:
+        self.engine.stop()
+        self.incy.stop()
+        self.journal.info("Всё выключено: обход, VPN, прокси")
 
-        results = run_checks(self.config.targets, self.config.check_timeout, self.config.check_attempts, self.config.tls_mode)
-        self._checks = [{"name": item.name, "ok": item.ok, "ms": item.ms, "cause": item.cause} for item in results]
-        return _recommend(results, self.config.presets)
+    # --- кэш медленных проверок (tasklist, sc query) на пару секунд
+    def _cached(self, name: str, ttl: float, producer):
+        now = time.monotonic()
+        entry = self._cache.get(name)
+        if entry and now - entry[0] < ttl:
+            return entry[1]
+        try:
+            value = producer()
+        except Exception:  # noqa: BLE001 - диагностика не должна падать
+            value = None
+        self._cache[name] = (now, value)
+        return value
 
-    def save(self, zapret_dir: str, preset: str) -> bool:
-        self.config.zapret_dir = zapret_dir.strip()
-        self.config.preset = preset.strip()
-        self.config.presets = list_presets(self.config.zapret_dir)
-        self.store.save(self.config)
+    # --- общие свойства
+    @property
+    def data_dir(self) -> Path:
+        return self.store.path.parent
+
+    @property
+    def save_failed(self) -> bool:
+        return self._save_failed
+
+    @property
+    def zapret_dir(self) -> str:
+        return self.config.zapret_dir
+
+    @property
+    def zapret_installed(self) -> bool:
+        return self._cached("installed", 2.0, lambda: self.engine.installed) or False
+
+    @property
+    def windivert_present(self) -> bool:
+        def check() -> bool:
+            base = Path(self.config.zapret_dir) / "bin"
+            return (base / "WinDivert.dll").is_file() or (base / "WinDivert64.sys").is_file()
+        return self._cached("windivert", 5.0, check) or False
+
+    @property
+    def presets_count(self) -> int:
+        return len(self.config.presets)
+
+    @property
+    def preset_options(self) -> list[str]:
+        if self.config.presets:
+            return list(self.config.presets)
+        return list_presets(self.config.zapret_dir)
+
+    @property
+    def preset_index(self) -> int:
+        options = self.preset_options
+        for index, name in enumerate(options):
+            if name.lower() == str(self.config.preset).lower():
+                return index
+        return 0
+
+    @property
+    def driver_state(self) -> str:
+        return self._cached("driver", 3.0, self.engine.driver_state) or "неизвестно"
+
+    @property
+    def foreign_count(self) -> int:
+        return len(self._cached("foreign", 3.0, self.engine.foreign_pids) or [])
+
+    @property
+    def incy_installed(self) -> bool:
+        return bool(self.incy.installed)
+
+    @property
+    def incy_exe(self) -> str:
+        return str(getattr(self.config, "incy_exe", "") or "")
+
+    @property
+    def incy_running(self) -> bool:
+        return bool(self._cached("incy", 1.5, lambda: self.incy.running))
+
+    @property
+    def vpn_port_open(self) -> bool:
+        return bool(self._cached("vpn_port", 2.0, self.incy.probe_port))
+
+    @property
+    def lan_password(self) -> str:
+        from .dpapi import unprotect
+
+        encrypted = getattr(self.config, "lan_password_enc", "") or ""
+        if encrypted:
+            try:
+                return unprotect(encrypted)
+            except Exception:  # noqa: BLE001
+                return ""
+        return str(getattr(self.config, "lan_password", "") or "")
+
+    @property
+    def lan_address(self) -> str:
+        host = "0.0.0.0" if getattr(self.config, "lan_allow_lan", False) else "127.0.0.1"
+        return "http://{}:{}".format(host, getattr(self.config, "lan_port", 10809))
+
+    @property
+    def lan_running(self) -> bool:
+        server = getattr(self, "lan", None)
+        return bool(server and server.running)
+
+    @property
+    def ipv6_state(self) -> str:
+        from . import ipv6
+
+        try:
+            adapter, bound = ipv6.status()
+        except Exception:  # noqa: BLE001
+            return "неизвестно"
+        if bound is None:
+            return "неизвестно"
+        return ("включён на " + adapter) if bound else ("выключен на " + adapter)
+
+    @property
+    def doh_state(self) -> str:
+        return "неизвестно"
+
+    @property
+    def network_name(self) -> str:
+        from . import behaviors
+
+        try:
+            return behaviors.network_name()
+        except Exception:  # noqa: BLE001
+            return "неизвестно"
+
+    @property
+    def fingerprint(self) -> str:
+        return "неизвестно"
+
+    @property
+    def tls_title(self) -> str:
+        return {"12": "TLS 1.2", "13": "TLS 1.3", "auto": "авто (1.2 → 1.3)"}.get(
+            str(self.config.tls_mode), "TLS 1.2")
+
+    @property
+    def zapret_local_version(self) -> str:
+        from . import zapret_tools
+
+        return self._cached("zapret_local", 30.0,
+                            lambda: zapret_tools.installed_version(self.config.zapret_dir)) or ""
+
+    @property
+    def zapret_latest_version(self) -> str:
+        return str(getattr(self.config, "zapret_latest_version", "") or "")
+
+    @property
+    def zapret_outdated(self) -> bool:
+        local, latest = self.zapret_local_version, self.zapret_latest_version
+        return bool(local and latest and local.lower() != latest.lower())
+
+    @property
+    def winws_output(self) -> str:
+        path = self.data_dir / "winws.log"
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")[-4000:]
+        except OSError:
+            return ""
+
+    @property
+    def tun_text(self) -> str:
+        return "TUN не проверяется в python-версии"
+
+    @property
+    def ipset_text(self) -> str:
+        return "не проверяется в python-версии"
+
+    @property
+    def ipset_ok(self) -> bool:
         return True
 
-    def incy(self) -> dict:
-        from .incy import Incy
+    @property
+    def autostart_enabled(self) -> bool:
+        from . import behaviors
 
-        client = Incy(self.config.incy_exe, self.config.incy_port)
-        if client.running:
-            client.stop()
-        else:
-            client.start()
-        return {"running": client.running}
+        return bool(self._cached("autostart", 5.0, behaviors.autostart_enabled))
 
-    def scenario(self, name: str) -> dict:
-        match = {
-            "work": "general.bat",
-            "discord": "general (SIMPLE FAKE).bat",
-            "youtube": "general (SIMPLE FAKE ALT).bat",
+    @property
+    def autostart_mode_text(self) -> str:
+        return "задача с наивысшими правами (при входе)" if self.autostart_enabled else "выключен"
+
+    @property
+    def tg_configured(self) -> bool:
+        return bool(self.tg.configured)
+
+    @property
+    def tg_running(self) -> bool:
+        return bool(self._cached("tg", 1.5, lambda: self.tg.running))
+
+    @property
+    def tg_link(self) -> str:
+        return str(getattr(self.config, "tg_link", "") or "")
+
+    @property
+    def tg_port(self) -> int:
+        return int(getattr(self.config, "tg_port", 1443) or 1443)
+
+    @property
+    def update_available(self) -> str:
+        return ""
+
+    @property
+    def diagnosis(self) -> dict[str, Any] | None:
+        return self._diagnosis
+
+    def conflicts_text(self) -> str:
+        from . import conflicts
+
+        try:
+            found = conflicts.detect()
+        except Exception:  # noqa: BLE001
+            return "не проверялось"
+        return "; ".join(found) if found else "конфликтов не найдено"
+
+    def profile_on(self, profile_id: str) -> bool:
+        profiles = getattr(self.config, "profiles", None) or {}
+        if profile_id in profiles:
+            return bool(profiles[profile_id])
+        default = next((item[5] for item in PROFILES_INDEX if item[0] == profile_id), False)
+        return bool(default)
+
+    def scan_history_rows(self) -> list[tuple[str, str]]:
+        rows = []
+        for item in (getattr(self.config, "scan_history", None) or []):
+            preset = str(item.get("preset", "—"))
+            stamp = item.get("at")
+            when = datetime.fromtimestamp(stamp) if isinstance(stamp, (int, float)) else None
+            text = "{} · {}/{} · {} мс".format(when.strftime("%d.%m %H:%M") if when else "—",
+                                           item.get("ok", 0), item.get("total", 0),
+                                           item.get("ping", 0))
+            if float(item.get("mbps", 0) or 0) > 0:
+                text += " · {:.1f} Мбит/с".format(float(item["mbps"]))
+            rows.append((preset, text))
+        return rows
+
+    def snapshots(self) -> list[tuple[str, str]]:
+        from .health import ConfigHistory
+
+        result = []
+        try:
+            history = ConfigHistory(self.data_dir)
+            for entry in history.list():
+                label = datetime.fromtimestamp(entry.created).strftime("%d.%m %H:%M:%S")
+                result.append((label, ConfigHistory.diff(entry.path, self.store.path)))
+        except Exception:  # noqa: BLE001
+            return []
+        return result
+
+    # --- журнал
+    @property
+    def journal_filter_index(self) -> int:
+        return {"all": 0, "error": 1, "warn": 2}.get(self._journal_filter, 0)
+
+    @property
+    def journal_search(self) -> str:
+        return self._journal_search
+
+    def journal_rows(self) -> list[tuple[str, str, str]]:
+        lines = self.journal.snapshot()
+        result = []
+        for stamp, level, text in reversed(lines):
+            if self._journal_filter != "all" and level.lower() != self._journal_filter:
+                continue
+            if self._journal_search and self._journal_search.lower() not in text.lower():
+                continue
+            result.append((stamp, level, text))
+            if len(result) >= 200:
+                break
+        return result
+
+    def journal_hint(self) -> str:
+        total = len(self.journal.snapshot())
+        shown = len(self.journal_rows())
+        return "Записей нет" if shown == 0 else f"Показано {shown} из {total}"
+
+    def level_color(self, level: str) -> str:
+        value = level.lower()
+        if value == "error":
+            return k.RED
+        if value == "warn":
+            return k.AMBER
+        return k.GREEN
+
+
+def scenario_title(scenario: str) -> str:
+    return {"games": "Игры", "stream": "Стримы", "max": "Максимум"}.get(scenario, "Просто работает")
+
+
+# ---------------------------------------------------------------- Мост к JS
+class Api:
+    def __init__(self, state: UiState, window=None):
+        self.state = state
+        self._window = window
+        self._scan_rev = -1
+        self._checks_rev = -1
+
+    # --- отрисовка
+    def render(self) -> dict[str, Any]:
+        state = self.state
+        return {"html": _compose(state), "theme": state.theme, "screen": state.screen,
+                "palette": state.palette_open}
+
+    def tick(self) -> dict[str, Any]:
+        state = self.state
+        snap: dict[str, Any] = {
+            "text": {
+                "pillTitle": state.mode_text(),
+                "pillSub": state.pill_sub_text(),
+            },
+            "bg": {"pillDot": k.c(k.AMBER) if state.scan.running else (
+                k.c(k.GREEN) if state.engine.running else (
+                    k.c(k.BLUE) if state.incy.running else k.c(k.TEXT_MUTE)))},
         }
-        preset = match.get(name, "")
-        if preset and (Path(self.config.zapret_dir) / preset).is_file():
-            self.config.preset = preset
-            self.store.save(self.config)
-            if self.engine.running:
-                self.engine.start(preset)
-        return {"preset": self.config.preset}
+        if state.screen == "home":
+            snap.update(_home_snapshot(state))
+            if state.scan.revision != self._scan_rev or state.checks.revision != self._checks_rev:
+                self._scan_rev = state.scan.revision
+                self._checks_rev = state.checks.revision
+                snap["render"] = True
+        return snap
 
-    def hide(self) -> None:
-        if self.window is not None:
-            self.window.minimize()
+    # --- действия интерфейса
+    def call(self, name: str, args: list[Any] | None = None) -> dict[str, Any]:
+        args = args or []
+        method = getattr(self, "act_" + name, None)
+        if method is None:
+            return {"error": "неизвестное действие: " + name}
+        try:
+            result = method(*args)
+        except TypeError as error:
+            return {"error": str(error)}
+        except Exception as error:  # noqa: BLE001 - ошибка действия не должна ронять окно
+            self.state.journal.error(f"Действие {name}: {error}")
+            return {"error": str(error)}
+        if isinstance(result, dict):
+            return result
+        return {}
 
-    def minimize(self) -> None:
-        if self.window is not None:
-            self.window.minimize()
+    # --- навигация и окно
+    def act_nav(self, key: str) -> dict[str, Any]:
+        self.state.screen = key if key in shell.TITLES else "home"
+        return {"render": True}
 
-    def maximize(self) -> None:
-        if self.window is not None:
-            self.window.toggle_fullscreen()
+    def act_toggle_theme(self) -> dict[str, Any]:
+        self.state.config.theme = "light" if self.state.theme == "dark" else "dark"
+        self.state.save()
+        return {"render": True}
 
-    def close(self) -> None:
-        if self.window is not None:
-            self.window.destroy()
+    def act_stop_all(self) -> dict[str, Any]:
+        self.state.stop_all()
+        return {"render": True}
 
+    def act_toggle_bypass(self) -> dict[str, Any]:
+        error = self.state.toggle_bypass()
+        return {"error": error, "render": not error}
 
-def main(config_path: str | None = None, zapret_dir: str | None = None) -> int:
-    try:
+    def act_toggle_vpn(self) -> dict[str, Any]:
+        error = self.state.toggle_vpn()
+        return {"error": error, "render": not error}
+
+    def act_apply_scenario(self, scenario: str) -> dict[str, Any]:
+        self.state.apply_scenario(scenario)
+        return {"render": True}
+
+    def act_run_checks(self, discord_only: bool = False) -> dict[str, Any]:
+        self.state.start_checks(bool(discord_only))
+        return {"render": True}
+
+    def act_start_scan(self) -> dict[str, Any]:
+        if not self.state.elevated:
+            return {"error": "Подбор пресета требует прав администратора"}
+        self.state.scan.start()
+        return {"render": True}
+
+    def act_cancel_scan(self) -> dict[str, Any]:
+        self.state.scan.cancel()
+        return {"render": True}
+
+    def act_minimize(self) -> dict[str, Any]:
+        if self._window is not None:
+            self._window.minimize()
+        return {}
+
+    def act_maximize(self) -> dict[str, Any]:
+        if self._window is None:
+            return {}
+        if self.state.maximized:
+            self._window.restore()
+        else:
+            self._window.maximize()
+        self.state.maximized = not self.state.maximized
+        return {"render": True}
+
+    def act_close(self) -> dict[str, Any]:
+        width = getattr(self._window, "width", None)
+        height = getattr(self._window, "height", None)
+        if isinstance(width, int) and isinstance(height, int):
+            self.state.config.window_width = max(1000, width)
+            self.state.config.window_height = max(660, height)
+        try:
+            self.state.save()
+        except Exception as error:  # noqa: BLE001 - окно закрывается в любом случае
+            self.state.journal.warn(f"Настройки окна не сохранены: {error}")
+        if self._window is not None:
+            self._window.destroy()
+        return {}
+
+    def act_hide_to_tray(self) -> dict[str, Any]:
+        if self._window is not None:
+            self._window.hide()
+        return {}
+
+    def act_begin_drag(self) -> dict[str, Any]:
+        """Перетаскивание окна за шапку: WM_NCLBUTTONDOWN, как у обычного окна."""
+        try:
+            handle = _hwnd(self._window)
+            if handle:
+                ctypes.windll.user32.ReleaseCapture()
+                ctypes.windll.user32.SendMessageW(handle, 0xA1, 2, 0)
+        except Exception:  # noqa: BLE001 - перетаскивание не критично
+            return {}
+        return {}
+
+    def act_drag_begin(self) -> dict[str, Any]:
+        return self.act_begin_drag()
+
+    # --- настройки
+    def act_cfg_bool(self, key: str) -> dict[str, Any]:
+        if not hasattr(self.state.config, key):
+            return {"error": "нет настройки " + key}
+        setattr(self.state.config, key, not bool(getattr(self.state.config, key)))
+        self.state.save()
+        return {"render": True}
+
+    def set_text(self, key: str, value: str) -> dict[str, Any]:
+        config = self.state.config
+        if key == "journal_search":
+            self.state._journal_search = value
+            return {"render": True}
+        if key == "domain":
+            self.state._domain_input = value
+            return {}
+        if not hasattr(config, key):
+            return {}
+        current = getattr(config, key)
+        try:
+            if isinstance(current, bool):
+                setattr(config, key, value.strip().lower() in {"1", "true", "on", "да"})
+            elif isinstance(current, int):
+                setattr(config, key, int(value.strip() or 0))
+            elif isinstance(current, float):
+                setattr(config, key, float(value.strip() or 0))
+            else:
+                setattr(config, key, value)
+        except ValueError:
+            return {}
+        self.state.save()
+        return {}
+
+    # --- общие действия экранов
+    def _render(self) -> dict[str, Any]:
+        return {"render": True}
+
+    def act_reload(self) -> dict[str, Any]:
+        return self._render()
+
+    def act_go_settings(self) -> dict[str, Any]:
+        self.state.screen = "settings"
+        return self._render()
+
+    def act_cfg_pick(self, key: str, direction: int) -> dict[str, Any]:
+        option_sets: dict[str, list[str]] = {
+            "scan_runs": ["1", "2", "3"],
+            "scan_candidates": ["4", "6", "10", "Все"],
+            "check_timeout": ["4", "6", "8", "12"],
+            "check_attempts": ["1", "2", "3"],
+            "speed_watch_minutes": ["5", "10", "20", "30"],
+            "tls_mode": ["12", "13", "auto"],
+            "lang": ["ru", "en"],
+            "mode": ["dpi", "vpn", "hybrid", "direct"],
+            "autostart_boot": ["0", "1"],
+        }
+        config = self.state.config
+        if key == "preset":
+            options = self.state.preset_options
+            index = self.state.preset_index
+        else:
+            options = option_sets.get(key, [])
+            if not options:
+                return {}
+            index = {
+                "scan_runs": max(0, min(2, int(config.scan_runs) - 1)),
+                "scan_candidates": {4: 0, 6: 1, 10: 2}.get(int(config.scan_candidates), 3),
+                "check_timeout": options.index(str(config.check_timeout)) if str(config.check_timeout) in options else 1,
+                "check_attempts": max(0, min(2, int(config.check_attempts) - 1)),
+                "speed_watch_minutes": options.index(str(config.speed_watch_minutes)) if str(config.speed_watch_minutes) in options else 1,
+                "tls_mode": options.index(str(config.tls_mode)) if str(config.tls_mode) in options else 0,
+                "lang": 1 if str(config.lang) == "en" else 0,
+                "mode": options.index(str(config.mode)) if str(config.mode) in options else 0,
+                "autostart_boot": 1 if config.autostart_boot else 0,
+            }[key]
+        if not options:
+            return {}
+        index = (index + (1 if direction > 0 else -1)) % len(options)
+        choice = options[index]
+        if key == "preset":
+            config.preset = choice
+        elif key == "scan_runs":
+            config.scan_runs = int(choice)
+        elif key == "scan_candidates":
+            config.scan_candidates = {"4": 4, "6": 6, "10": 10, "Все": 0}[choice]
+        elif key == "check_timeout":
+            config.check_timeout = int(choice)
+        elif key == "check_attempts":
+            config.check_attempts = int(choice)
+        elif key == "speed_watch_minutes":
+            config.speed_watch_minutes = int(choice)
+        elif key == "tls_mode":
+            config.tls_mode = choice
+        elif key == "lang":
+            config.lang = choice
+        elif key == "mode":
+            config.mode = choice
+        elif key == "autostart_boot":
+            config.autostart_boot = choice == "1"
+        self.state.save()
+        return self._render()
+
+    def act_cfg_segment(self, key: str, index: int) -> dict[str, Any]:
+        if key == "mode":
+            self.state.config.mode = ["dpi", "vpn", "hybrid", "direct"][index]
+            self.state.journal.info("Режим: " + self.state.config.mode)
+        self.state.save()
+        return self._render()
+
+    def act_set_theme_segment(self, index: int) -> dict[str, Any]:
+        self.state.config.theme = "dark" if index == 0 else "light"
+        self.state.save()
+        return self._render()
+
+    def act_cfg_profile(self, profile_id: str) -> dict[str, Any]:
+        profiles = getattr(self.state.config, "profiles", None)
+        if not isinstance(profiles, dict):
+            profiles = {}
+            self.state.config.profiles = profiles
+        profiles[profile_id] = not self.state.profile_on(profile_id)
+        self.state.save()
+        return self._render()
+
+    def act_save_profiles(self) -> dict[str, Any]:
+        enabled = sum(1 for item in PROFILES_INDEX if self.state.profile_on(item[0]))
+        self.state.save()
+        self.state.journal.info(f"Профили сохранены: включено {enabled}")
+        return self._render()
+
+    def act_recommend_profiles(self) -> dict[str, Any]:
+        profiles = getattr(self.state.config, "profiles", None)
+        if not isinstance(profiles, dict):
+            profiles = {}
+            self.state.config.profiles = profiles
+        for item in PROFILES_INDEX:
+            profiles[item[0]] = item[5]
+        self.state.save()
+        return self._render()
+
+    def act_set_quic(self, key: str) -> dict[str, Any]:
+        from . import quic
+
+        enabled = not bool(self.state.config.quic)
+        self.state.config.quic = enabled
+        try:
+            if enabled:
+                quic.apply(self.state.config.quic_discord)
+            else:
+                quic.remove()
+        except Exception as error:  # noqa: BLE001
+            self.state.journal.warn(f"QUIC: {error}")
+        self.state.save()
+        return self._render()
+
+    def act_set_system_proxy(self, key: str) -> dict[str, Any]:
+        from . import sysproxy
+
+        config = self.state.config
+        enabled = not bool(config.system_proxy)
+        try:
+            if enabled:
+                config.proxy_backup = sysproxy.snapshot()
+                ok, error = sysproxy.apply_socks("127.0.0.1", self.state.incy_port)
+                if not ok:
+                    self.state.journal.warn(f"Системный прокси: {error}")
+                    return self._render()
+            elif config.proxy_backup:
+                sysproxy.restore(config.proxy_backup)
+            config.system_proxy = enabled
+        except Exception as error:  # noqa: BLE001
+            self.state.journal.warn(f"Системный прокси: {error}")
+        self.state.save()
+        return self._render()
+
+    def act_set_hotkeys(self, key: str) -> dict[str, Any]:
+        self.state.config.hotkeys = not bool(self.state.config.hotkeys)
+        self.state.save()
+        self.state.journal.info("Горячие клавиши: %s" % (
+            "включены" if self.state.config.hotkeys else "выключены"))
+        return self._render()
+
+    def act_set_lan_allow(self, key: str) -> dict[str, Any]:
+        config = self.state.config
+        config.lan_allow_lan = not bool(config.lan_allow_lan)
+        if self.state.lan.running:
+            self.state.lan.stop()
+            self.state.lan.start()
+        self.state.save()
+        return self._render()
+
+    def act_toggle_lan(self, key: str) -> dict[str, Any]:
+        config = self.state.config
+        if self.state.lan.running:
+            self.state.lan.stop()
+            config.lan_enabled = False
+        else:
+            if config.lan_allow_lan:
+                self.state.lan.ensure_password()
+            started, error = self.state.lan.start()
+            if not started:
+                self.state.journal.warn(f"LAN-прокси: {error}")
+                return self._render()
+            config.lan_enabled = True
+        self.state.save()
+        return self._render()
+
+    def act_new_lan_password(self) -> dict[str, Any]:
+        self.state.lan.ensure_password()
+        self.state.save()
+        self.state.journal.info("LAN-прокси: сгенерирован новый пароль")
+        return self._render()
+
+    def act_set_doh(self, key: str) -> dict[str, Any]:
+        self.state.journal.warn("DNS over HTTPS в python-версии пока не управляется")
+        return {}
+
+    def act_toggle_ipv6(self) -> dict[str, Any]:
+        from . import ipv6
+
+        try:
+            adapter, bound = ipv6.status()
+            if bound is None:
+                self.state.journal.warn("IPv6: состояние адаптера неизвестно")
+            else:
+                ok, error = ipv6.set_enabled(adapter, not bound)
+                self.state.journal.info(
+                    ("IPv6: включён" if not bound else "IPv6: выключен") if ok else "IPv6: " + error)
+        except Exception as error:  # noqa: BLE001
+            self.state.journal.warn(f"IPv6: {error}")
+        return self._render()
+
+    def act_remember_network(self) -> dict[str, Any]:
+        name = self.state.network_name
+        self.state.config.network_presets[name] = self.state.config.preset
+        self.state.save()
+        self.state.journal.info(f"Сеть {name}: пресет {self.state.config.preset}")
+        return self._render()
+
+    def act_remove_network(self, name: str) -> dict[str, Any]:
+        self.state.config.network_presets.pop(name, None)
+        self.state.save()
+        return self._render()
+
+    def act_remember_hour(self) -> dict[str, Any]:
+        hour = datetime.now().strftime("%H")
+        self.state.config.hour_presets[hour] = self.state.config.preset
+        self.state.save()
+        self.state.journal.info(f"Час {hour}: пресет {self.state.config.preset}")
+        return self._render()
+
+    def act_remove_hour(self, hour: str) -> dict[str, Any]:
+        self.state.config.hour_presets.pop(str(hour), None)
+        self.state.save()
+        return self._render()
+
+    def act_add_domain(self) -> dict[str, Any]:
+        from . import lists
+
+        value = (self.state._domain_input or "").strip()
+        if not value:
+            return {}
+        ok, error = lists.add_domain(self.state.config.zapret_dir, value)
+        self.state.journal.info(f"Домен {value} добавлен" if ok else "Домен: " + error)
+        return self._render() if ok else {}
+
+    def act_remove_domain(self) -> dict[str, Any]:
+        from . import lists
+
+        value = (self.state._domain_input or "").strip()
+        if not value:
+            return {}
+        ok, error = lists.add_domain(self.state.config.zapret_dir, value, exclude=True)
+        self.state.journal.info(f"Домен {value} убран" if ok else "Домен: " + error)
+        return self._render() if ok else {}
+
+    def act_measure_mtu(self) -> dict[str, Any]:
+        from . import zapret_tools
+
+        value = zapret_tools.measure_mtu()
+        if value:
+            self.state.config.mtu = int(value)
+            self.state.save()
+            self.state.journal.info(f"MTU: {value} байт")
+        else:
+            self.state.journal.warn("MTU определить не удалось")
+        return self._render()
+
+    def _dialog(self, mode: str, **kwargs):
+        try:
+
+            if self._window is None:
+                return None
+            return self._window.create_file_dialog(mode, **kwargs)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def act_choose_zapret_dir(self) -> dict[str, Any]:
         import webview
-    except ImportError:
-        print("pywebview не установлен: pip install pywebview")
-        if HTML.exists():
-            webbrowser.open(HTML.as_uri())
-        return 2
+
+        result = self._dialog(webview.FOLDER_DIALOG)
+        if result:
+            path = result[0] if isinstance(result, (list, tuple)) else result
+            self.state.config.zapret_dir = str(path)
+            self.state.config.presets = list_presets(self.state.config.zapret_dir)
+            self.state.save()
+        return self._render()
+
+    def act_choose_incy_exe(self) -> dict[str, Any]:
+        import webview
+
+        result = self._dialog(webview.OPEN_DIALOG, file_types=("incy.exe",))
+        if result:
+            self.state.config.incy_exe = str(result[0] if isinstance(result, (list, tuple)) else result)
+            self.state.save()
+        return self._render()
+
+    def act_choose_tg_exe(self) -> dict[str, Any]:
+        import webview
+
+        result = self._dialog(webview.OPEN_DIALOG, file_types=("TgWsProxy*.exe",))
+        if result:
+            self.state.config.tg_exe = str(result[0] if isinstance(result, (list, tuple)) else result)
+            self.state.save()
+        return self._render()
+
+    def act_check_zapret(self) -> dict[str, Any]:
+        self.state.journal.info("zapret найден: " + self.state.config.zapret_dir
+                                if self.state.zapret_installed else
+                                "zapret не найден: " + self.state.config.zapret_dir)
+        return self._render()
+
+    def act_rescan_presets(self) -> dict[str, Any]:
+        scanned = list_presets(self.state.config.zapret_dir)
+        self.state.config.presets = scanned
+        if scanned and not self.state.config.preset:
+            self.state.config.preset = scanned[0]
+        self.state.save()
+        self.state.journal.info(f"Пресеты пересканированы: {len(scanned)}")
+        return self._render()
+
+    def act_restart_elevated(self) -> dict[str, Any]:
+        self.state.journal.warn("Перезапуск от администратора: запустите программу вручную от имени администратора")
+        return {}
+
+    def act_stop_bypass(self) -> dict[str, Any]:
+        self.state.engine.stop()
+        self.state.save()
+        return self._render()
+
+    def act_diagnose(self) -> dict[str, Any]:
+        from .cli import _recommend
+
+        results = run_checks(self.state.effective_targets(), self.state.config.check_timeout,
+                             self.state.config.check_attempts, self.state.config.tls_mode)
+        ok = sum(1 for item in results if item.ok)
+        self.state._diagnosis = {
+            "summary": f"{ok} из {len(results)} доступны",
+            "recommendation": _recommend(results, self.state.config.presets),
+            "rows": [{"name": item.name, "ok": item.ok,
+                      "verdict": "доступно" if item.ok else (getattr(item, "cause", "") or "сеть"),
+                      "ms": item.ms} for item in results],
+        }
+        self.state.journal.info("Диагноз DPI: " + self.state._diagnosis["summary"])
+        return self._render()
+
+    def act_problem_report(self) -> dict[str, Any]:
+        path = _write_report(self.state, "problem")
+        self.state.journal.info(f"Отчёт собран: {path}")
+        _open_path(str(self.state.data_dir))
+        return self._render()
+
+    def act_blackbox(self) -> dict[str, Any]:
+        path = _write_report(self.state, "blackbox")
+        self.state.journal.info(f"Чёрный ящик: {path}")
+        return self._render()
+
+    def act_export_diagnostics(self) -> dict[str, Any]:
+        path = _write_report(self.state, "diagnostics")
+        self.state.journal.info(f"Отчёт диагностики: {path}")
+        return self._render()
+
+    def act_restore_ipset(self) -> dict[str, Any]:
+        self.state.journal.warn("ipset в python-версии пока не восстанавливается")
+        return {}
+
+    def act_check_zapret_version(self) -> dict[str, Any]:
+        from . import zapret_tools
+
+        try:
+            latest = zapret_tools.latest_version()
+            self.state.config.zapret_latest_version = latest
+            self.state.journal.info(f"Версия zapret на GitHub: {latest}")
+        except Exception as error:  # noqa: BLE001
+            self.state.journal.warn(f"Версия zapret: {error}")
+        return self._render()
+
+    def act_show_command(self) -> dict[str, Any]:
+        self.state.journal.info(f"Пресет {self.state.config.preset}: {self.state.engine.describe_command()}")
+        return {}
+
+    def act_show_winws_output(self) -> dict[str, Any]:
+        output = self.state.winws_output.replace("\r", "").replace("\n", " | ")
+        self.state.journal.info("Вывод winws2: " + (output or "пусто"))
+        return {}
+
+    def act_open_incy(self) -> dict[str, Any]:
+        if self.state.incy_installed:
+            _open_path(self.state.incy_exe)
+        else:
+            self.state.journal.warn("INCY не найден")
+        return {}
+
+    def act_update_zapret(self) -> dict[str, Any]:
+        self.state.journal.warn("Обновление zapret из приложения в python-версии пока не поддерживается")
+        return {}
+
+    def act_open_config(self) -> dict[str, Any]:
+        _open_path(str(self.state.store.path))
+        return {}
+
+    def act_open_data_dir(self) -> dict[str, Any]:
+        _open_path(str(self.state.data_dir))
+        return {}
+
+    def act_open_base_dir(self) -> dict[str, Any]:
+        _open_path(str(self.state.data_dir.parent))
+        return {}
+
+    def act_open_releases(self) -> dict[str, Any]:
+        _open_path("https://github.com/sanitardoma/zapret-native/releases")
+        return {}
+
+    def act_set_autostart(self) -> dict[str, Any]:
+        from . import behaviors
+
+        enabled = not behaviors.autostart_enabled()
+        import sys
+
+        ok = behaviors.set_autostart(enabled, sys.executable)
+        self.state.journal.info("Автозапуск: %s" % ("включён" if ok and enabled else
+                                                   "выключен" if ok else "не удалось"))
+        return self._render()
+
+    def act_restart_discord(self) -> dict[str, Any]:
+        from . import portable
+
+        ok, log = portable.restart_discord()
+        for line in log:
+            self.state.journal.info(line)
+        if not ok:
+            self.state.journal.warn("Discord перезапустить не удалось")
+        return {}
+
+    def act_check_discord_route(self) -> dict[str, Any]:
+        targets = [item for item in self.state.effective_targets()
+                   if "discord" in str(item.get("name", "")).lower()]
+        results = run_checks(targets, self.state.config.check_timeout, self.state.config.check_attempts,
+                             self.state.config.tls_mode)
+        ok = sum(1 for item in results if item.ok)
+        self.state.journal.info("Discord: {} из {} доступны{}".format(
+            ok, len(results), "" if ok else " — похоже, трафик идёт мимо туннеля"))
+        return {}
+
+    def act_journal_filter(self, index: int) -> dict[str, Any]:
+        self.state._journal_filter = {1: "error", 2: "warn"}.get(index, "all")
+        return self._render()
+
+    def act_journal_clear(self) -> dict[str, Any]:
+        self.state.journal.clear()
+        return self._render()
+
+    def act_journal_open(self) -> dict[str, Any]:
+        _open_path(str(getattr(self.state.journal, "path", "") or ""))
+        return {}
+
+    def act_copy_proxy(self) -> dict[str, Any]:
+        _copy(f"socks5://127.0.0.1:{self.state.incy_port}")
+        return {}
+
+    def act_tg_download(self) -> dict[str, Any]:
+        self.state.journal.info("Скачиваю tg-ws-proxy с GitHub…")
+
+        def worker() -> None:
+            ok, error = self.state.tg.download()
+            if ok:
+                self.state.save()
+                self.state.journal.info("tg-ws-proxy готов к запуску")
+            else:
+                self.state.journal.error("Скачивание tg-ws-proxy: " + error)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self._render()
+
+    def act_tg_toggle(self) -> dict[str, Any]:
+        if self.state.tg_running:
+            self.state.tg.stop()
+            self.state.save()
+            return self._render()
+        ok, error = self.state.tg.start()
+        if not ok:
+            self.state.journal.warn("tg-ws-proxy: " + error)
+        self.state.save()
+        return self._render()
+
+    def act_tg_open(self) -> dict[str, Any]:
+        self.state.tg.open_link()
+        return {}
+
+    def act_tg_copy(self) -> dict[str, Any]:
+        _copy(self.state.tg_link)
+        return {}
+
+    def act_export_config(self) -> dict[str, Any]:
+        import webview
+
+        result = self._dialog(webview.SAVE_DIALOG, save_filename="zapret-settings.json")
+        if not result:
+            return {}
+        path = result if isinstance(result, str) else result[0]
+        try:
+            Path(path).write_text(
+                json.dumps(self.state.config.to_dict(), ensure_ascii=False, indent=2),
+                encoding="utf-8")
+            self.state.journal.info(f"Настройки экспортированы: {path}")
+        except OSError as error:
+            self.state.journal.error(f"Экспорт: {error}")
+        return {}
+
+    def act_import_config(self) -> dict[str, Any]:
+        import webview
+
+        result = self._dialog(webview.OPEN_DIALOG, file_types=("JSON (*.json)",))
+        if not result:
+            return {}
+        path = result if isinstance(result, str) else result[0]
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            from .config import Config
+
+            known = set(Config.__dataclass_fields__)
+            values = {key: value for key, value in data.items() if key in known}
+            self.state.config = Config(**values)
+            self.state.save()
+            self.state.journal.info(f"Настройки импортированы: {path}")
+        except (OSError, ValueError, TypeError) as error:
+            self.state.journal.error(f"Импорт: {error}")
+        return self._render()
+
+    def act_restore_snapshot(self, index: int) -> dict[str, Any]:
+        from .health import ConfigHistory
+
+        snapshots = ConfigHistory(self.state.data_dir).list()
+        if not 0 <= int(index) < len(snapshots):
+            return {}
+        try:
+            ConfigHistory(self.state.data_dir).restore(snapshots[int(index)], self.state.store.path)
+            self.state.config = self.state.store.load()
+            self.state.journal.info("Настройки возвращены из снимка")
+        except OSError as error:
+            self.state.journal.error(f"Возврат настроек: {error}")
+        return self._render()
+
+    def act_check_updates(self) -> dict[str, Any]:
+        from . import updateguard
+
+        url = str(getattr(self.state.config, "update_manifest_url", "") or "")
+        if not url:
+            self.state.journal.warn("Автообновление: не задан адрес манифеста")
+            return {}
+        info = updateguard.check(url, self.state.version)
+        if info.error and info.error != "обновлений нет":
+            self.state.journal.warn("Автообновление: " + info.error)
+        elif updateguard.is_newer(info.latest, self.state.version):
+            self.state.journal.info(f"Доступна версия {info.latest}")
+        else:
+            self.state.journal.info(f"Установлена последняя версия {self.state.version}")
+        return self._render()
+
+    def act_install_update(self) -> dict[str, Any]:
+        self.state.journal.warn("Установка обновления: соберите новую версию и замените файл")
+        return {}
+
+    # --- командная палитра (Ctrl+K)
+    def act_show_palette(self) -> dict[str, Any]:
+        self.state.palette_open = True
+        self.state.palette_query = ""
+        self.state.palette_index = 0
+        return self._render()
+
+    def act_palette_filter(self, text: str) -> dict[str, Any]:
+        self.state.palette_query = text or ""
+        self.state.palette_index = 0
+        return self._render()
+
+    def act_palette_move(self, direction: int) -> dict[str, Any]:
+        items = dialogs.palette_actions(self.state.palette_query)
+        if not items:
+            return {}
+        step = 1 if direction > 0 else -1
+        self.state.palette_index = max(0, min(len(items) - 1, self.state.palette_index + step))
+        return self._render()
+
+    def act_palette_enter(self) -> dict[str, Any]:
+        return self.act_palette_run(self.state.palette_index)
+
+    def act_palette_run(self, index: int) -> dict[str, Any]:
+        items = dialogs.palette_actions(self.state.palette_query)
+        if not 0 <= int(index) < len(items):
+            return {}
+        method = items[int(index)][2]
+        self.state.palette_open = False
+        result = self.call(method, [])
+        result = result or {}
+        result["render"] = True
+        return result
+
+    def act_palette_outside(self) -> dict[str, Any]:
+        self.state.palette_open = False
+        return self._render()
+
+    def act_escape(self) -> dict[str, Any]:
+        if self.state.palette_open:
+            self.state.palette_open = False
+            return self._render()
+        if self.state.wizard_open:
+            return self.act_wizard_skip()
+        return {}
+
+    def act_open_zapret_dir(self) -> dict[str, Any]:
+        _open_path(self.state.config.zapret_dir)
+        return {}
+
+    def act_nav_home(self) -> dict[str, Any]:
+        self.state.screen = "home"
+        return self._render()
+
+    def act_nav_profiles(self) -> dict[str, Any]:
+        self.state.screen = "profiles"
+        return self._render()
+
+    def act_nav_vpn(self) -> dict[str, Any]:
+        self.state.screen = "vpn"
+        return self._render()
+
+    def act_nav_diagnostics(self) -> dict[str, Any]:
+        self.state.screen = "diagnostics"
+        return self._render()
+
+    def act_nav_journal(self) -> dict[str, Any]:
+        self.state.screen = "journal"
+        return self._render()
+
+    def act_nav_settings(self) -> dict[str, Any]:
+        self.state.screen = "settings"
+        return self._render()
+
+    # --- мастер первого запуска (WizardWindow)
+    def act_wizard_next(self) -> dict[str, Any]:
+        if self.state.wizard_step >= 3:
+            return self._wizard_finish()
+        self.state.wizard_step += 1
+        return self._render()
+
+    def act_wizard_back(self) -> dict[str, Any]:
+        self.state.wizard_step = max(0, self.state.wizard_step - 1)
+        return self._render()
+
+    def act_wizard_skip(self) -> dict[str, Any]:
+        return self._wizard_finish()
+
+    def act_wizard_choose_folder(self) -> dict[str, Any]:
+        import webview
+
+        result = self._dialog(webview.FOLDER_DIALOG)
+        if result:
+            path = result[0] if isinstance(result, (list, tuple)) else result
+            self.state.config.zapret_dir = str(path)
+            self.state.config.presets = list_presets(self.state.config.zapret_dir)
+            if self.state.config.presets and self.state.config.preset not in self.state.config.presets:
+                self.state.config.preset = ("general.bat" if "general.bat" in self.state.config.presets
+                                            else self.state.config.presets[0])
+            self.state.save()
+        return self._render()
+
+    def act_wizard_open_data(self) -> dict[str, Any]:
+        _open_path(str(self.state.data_dir))
+        return {}
+
+    def _wizard_finish(self) -> dict[str, Any]:
+        self.state.wizard_open = False
+        self.state.config.wizard_done = True
+        self.state.save()
+        self.state.journal.info("Мастер первого запуска завершён")
+        return self._render()
+
+    # --- служебное
+    def ready(self) -> dict[str, Any]:
+        return {}
+
+    def resized(self) -> dict[str, Any]:
+        return {}
+
+    def to(self, message: str) -> dict[str, Any]:  # pragma: no cover - заглушка
+        return {}
+
+    def toast(self, message: str) -> None:
+        self.state.journal.info(str(message))
+
+
+def _hwnd(window) -> int:
+    """HWND окна pywebview: нужен для перетаскивания шапки."""
+    if window is None:
+        return 0
+    for attribute in ("native", "gui"):
+        target = getattr(window, attribute, None)
+        handle = getattr(target, "Handle", None) or getattr(target, "hwnd", None)
+        if handle:
+            return int(handle)
+    return 0
+
+
+def _home_snapshot(state: UiState) -> dict[str, Any]:
+    """DashboardScreen.RefreshStatus: тексты и цвета без пересборки дерева."""
+    bypass = state.engine.running
+    vpn = state.incy.running
+    scan = state.scan
+    text = {
+        "bypassState": "включён" if bypass else "выключен",
+        "bypassPreset": f"Пресет: {state.config.preset}" if state.config.preset else "пресет не выбран",
+        "bypassChipText": "Выключить обход" if bypass else "Включить обход",
+        "vpnState": "подключён" if vpn else "отключён",
+        "vpnPort": f"SOCKS5 127.0.0.1:{state.incy_port}",
+        "vpnChipText": "Отключить VPN" if vpn else "Подключить VPN",
+        "scanStep": scan.step_text(),
+        "scanButtonText": "Подбираю…" if scan.running else "Подобрать и включить",
+        "resultsHint": state.checks_hint(),
+    }
+    if scan.best_text():
+        text["scanBest"] = scan.best_text()
+    color = {
+        "bypassState": k.c(k.GREEN) if bypass else k.c(k.TEXT_MUTE),
+        "vpnState": k.c(k.BLUE) if vpn else k.c(k.TEXT_MUTE),
+        "bypassChipText": k.c(k.GREEN) if bypass else k.c(k.TEXT_DIM),
+        "vpnChipText": k.c(k.BLUE) if vpn else k.c(k.TEXT_DIM),
+    }
+    bg = {
+        "bypassChip": k.c(k.CHIP_ON) if bypass else k.c(k.CHIP_OFF),
+        "vpnChip": k.c(k.BLUE_BG) if vpn else k.c(k.CHIP_OFF),
+    }
+    border = {
+        "bypassChip": k.c(k.GREEN) if bypass else k.c(k.BORDER),
+        "vpnChip": k.c(k.BLUE) if vpn else k.c(k.BORDER),
+    }
+    stroke = {
+        "lineBypass": k.c(k.GREEN) if bypass else k.c(k.TEXT_MUTE),
+        "lineBypassOut": k.c(k.GREEN) if bypass else k.c(k.TEXT_MUTE),
+        "lineVpn": k.c(k.BLUE) if vpn else k.c(k.TEXT_MUTE),
+        "lineVpnOut": k.c(k.BLUE) if vpn else k.c(k.TEXT_MUTE),
+    }
+    snap: dict[str, Any] = {"text": text, "color": color, "bg": bg, "border": border,
+                            "stroke": stroke, "width": {"scanBar": f"{scan.percent()}%"}}
+    if scan.running:
+        snap["shown"] = ["scanCancel"]
+    else:
+        snap["hidden"] = ["scanCancel"]
+    return snap
+
+
+# ---------------------------------------------------------------- Запуск окна
+def document(html: str, theme: str) -> str:
+    template = _asset("index.html")
+    return (template
+            .replace("/*CSS*/", _asset("app.css"))
+            .replace("<!--APP-->", html)
+            .replace("/*JS*/", _asset("app.js"))
+            .replace('data-theme="dark"', f'data-theme="{theme}"'))
+
+
+def _scale() -> float:
+    """DPI-масштаб системы: окно создаётся в физических пикселях, как у WPF."""
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:  # noqa: BLE001 - старые Windows без shcore
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:  # noqa: BLE001
+            return 1.0
+    try:
+        dpi = ctypes.windll.user32.GetDpiForSystem()
+        return max(1.0, dpi / 96.0)
+    except Exception:  # noqa: BLE001
+        return 1.0
+
+
+class _DemoEngine:
+    """Заглушка движка для скриншотов: без tasklist и sc query."""
+
+    running = False
+    installed = True
+
+    def start(self, preset=None):
+        return True, ""
+
+    def stop(self, keep_preset: bool = True) -> None:
+        return None
+
+    def driver_state(self) -> str:
+        return "RUNNING"
+
+    def foreign_pids(self) -> list[int]:
+        return []
+
+    def our_pid(self) -> int:
+        return 0
+
+    def describe_command(self, preset=None) -> str:
+        return ""
+
+
+class _DemoIncy:
+    running = False
+    installed = True
+    exe = "C:\\Program Files\\INCY\\incy.exe"
+
+    def start(self):
+        return True, ""
+
+    def stop(self) -> None:
+        return None
+
+    def probe_port(self, timeout: float = 0.2) -> bool:
+        return False
+
+
+class _DemoScanner:
+    def __init__(self):
+        self.results = []
+        self.best = ""
+
+    def cancel(self) -> None:
+        return None
+
+    def scan(self, presets=None, progress=None):
+        return []
+
+
+class _DemoTelegram:
+    configured = True
+    running = False
+    link = "tg://proxy?server=example&port=443&secret=0123"
+
+
+def _demo_state(screen: str = "home") -> UiState:
+    config = Config()
+    config.zapret_dir = "C:\\zapret-discord-youtube-2.0.0"
+    config.preset = "general.bat"
+    config.presets = ["general.bat"]
+    config.targets = [{"name": f"Цель {index}", "url": "", "kind": "http"} for index in range(1, 13)]
+    config.last_ok_count = 12
+    config.last_stability = 0.0
+    config.scan_history = [{"at": time.time(), "preset": "general.bat", "ok": 12, "total": 12,
+                            "ping": 379, "mbps": 0.0, "stability": 0.0}]
+    config.speed_history = []
+    store = ConfigStore(_assets_dir() / "demo-config.json")
+    state = UiState(store, config, Journal(), _DemoEngine(), _DemoScanner(), _DemoIncy(), _DemoTelegram())
+    state.screen = screen
+    return state
+
+
+def _compose(state: UiState) -> str:
+    """Собрать дерево окна: экран плюс оверлей (мастер или палитра)."""
+    builder = screens.BUILDERS.get(state.screen, screens.build_dashboard)
+    overlay = ""
+    if state.palette_open:
+        overlay = dialogs.build_palette(state)
+    elif state.wizard_open:
+        overlay = dialogs.build_wizard(state)
+    return shell.shell(state, state.screen, builder(state), overlay)
+
+
+def _render_screen(state: UiState) -> str:
+    return document(_compose(state), state.theme)
+
+
+def main(config_path: str | None = None, zapret_dir: str | None = None,
+         demo: bool = False, out: str | None = None) -> int:
+    if demo:
+        state = _demo_state()
+        text = _render_screen(state)
+        if out:
+            Path(out).write_text(text, encoding="utf-8")
+            print(f"Записано: {out}")
+            return 0
+        print(text)
+        return 0
+
+    from .incy import Incy
+    from .scanner import Scanner
+    from .telegram import TelegramBridge
+
     store = ConfigStore(config_path)
     config = store.load()
     if zapret_dir:
         config.zapret_dir = zapret_dir
     journal = Journal(store.path.parent / "zapret-py.log")
     engine = ZapretEngine(config, journal, store.path.parent)
-    api = Api(store, config, journal, engine)
+    scanner = Scanner(engine, config, journal)
+    incy = Incy(config.incy_exe, config.incy_port)
+    telegram = TelegramBridge(config, journal, store.path.parent)
+    state = UiState(store, config, journal, engine, scanner, incy, telegram)
+    api = Api(state)
+    state.wizard_open = not bool(getattr(config, "wizard_done", False))
+
+    try:
+        import webview
+    except ImportError:
+        print("pywebview не установлен: pip install pywebview")
+        return 2
+
+    # Размеры окна — в логических пикселях (DIP), как WindowWidth/WindowHeight в C#:
+    # масштаб DPI применяет сам pywebview, повторно умножать нельзя.
+    width = max(1000, int(getattr(config, "window_width", 1180) or 1180))
+    height = max(660, int(getattr(config, "window_height", 780) or 780))
     window = webview.create_window(
-        "Запрет",
-        HTML.as_uri(),
+        "Запрет — обход блокировок",
+        html=_render_screen(state),
         js_api=api,
-        width=1400,
-        height=925,
+        width=width,
+        height=height,
+        min_size=(1000, 660),
         frameless=True,
-        background_color="#101317",
+        easy_drag=False,
+        background_color="#0D0F13",
+        text_select=False,
     )
-    api.window = window
+    api._window = window
+    state.window = window
     webview.start()
     return 0
 
 
+def _open_path(target: str) -> None:
+    """Открыть папку, файл или ссылку средствами Windows (Kit.OpenPath)."""
+    if not target:
+        return
+    try:
+        if target.startswith("http") or Path(target).exists():
+            os.startfile(target)
+    except OSError:
+        pass
+
+
+def _copy(text: str) -> None:
+    """Положить текст в буфер обмена (Kit.Copy)."""
+    if not text:
+        return
+    try:
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.windll.user32
+        if not user32.OpenClipboard(0):
+            return
+        try:
+            user32.EmptyClipboard()
+            data = text.encode("utf-16-le") + b"\x00\x00"
+            handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            pointer = kernel32.GlobalLock(handle)
+            ctypes.memmove(pointer, data, len(data))
+            kernel32.GlobalUnlock(handle)
+            user32.SetClipboardData(CF_UNICODETEXT, handle)
+        finally:
+            user32.CloseClipboard()
+    except Exception:  # noqa: BLE001 - буфер обмена не критичен
+        return
+
+
+def _write_report(state: UiState, kind: str) -> Path:
+    """Отчёт «плохо работает»: здоровье, диагноз, журнал и конфиг без секретов."""
+    config = state.config.to_dict()
+    for secret in ("lan_password_enc", "lan_password", "proxy_backup"):
+        config.pop(secret, None)
+    health = state.health()
+    text = [
+        f"Запрет — отчёт ({kind})",
+        "Время: {}".format(datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        f"Версия: {state.version}",
+        "Здоровье: {} ({})".format(health["score"], health["label"]),
+        "Разбивка: {}".format(health["breakdown"]),
+        "Обход: {} · VPN: {}".format("включён" if state.engine.running else "выключен",
+                                "включён" if state.incy_running else "выключен"),
+        "",
+        "Диагноз: %s" % (state.diagnosis["summary"] if state.diagnosis else "не запускался"),
+        "Рекомендация: %s" % (state.diagnosis["recommendation"] if state.diagnosis else "—"),
+        "",
+        "Конфиг:",
+        json.dumps(config, ensure_ascii=False, indent=2),
+        "",
+        "Журнал:",
+        state.journal.as_text(),
+    ]
+    path = state.data_dir / ("zapret-{}-{}.txt".format(kind, datetime.now().strftime("%Y%m%d-%H%M%S")))
+    try:
+        path.write_text("\n".join(text), encoding="utf-8")
+    except OSError:
+        pass
+    return path
+
+
+def _cli() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Web-интерфейс «Запрета»")
+    parser.add_argument("--demo", action="store_true", help="демо-данные для скриншотов")
+    parser.add_argument("--out", help="записать HTML в файл вместо запуска окна")
+    parser.add_argument("--screen", default="home", help="экран для демо-отрисовки")
+    parser.add_argument("--overlay", choices=["palette", "wizard"], help="показать оверлей")
+    arguments = parser.parse_args()
+    if arguments.demo:
+        state = _demo_state(arguments.screen)
+        if arguments.overlay == "palette":
+            state.palette_open = True
+        elif arguments.overlay == "wizard":
+            state.wizard_open = True
+            state.wizard_step = 0
+        text = _render_screen(state)
+        if arguments.out:
+            Path(arguments.out).write_text(text, encoding="utf-8")
+            print(f"Записано: {arguments.out}")
+            return 0
+        print(text)
+        return 0
+    return main()
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_cli())
+

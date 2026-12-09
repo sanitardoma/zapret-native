@@ -1,4 +1,3 @@
-import pytest
 
 from zapret_py.config import Config
 from zapret_py.health import ConfigHistory

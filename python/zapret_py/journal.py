@@ -44,6 +44,17 @@ class Journal:
     def as_text(self) -> str:
         return "\n".join(f"{stamp} [{level}] {text}" for stamp, level, text in self.snapshot())
 
+    def clear(self) -> None:
+        """Очистить журнал: буфер и файл (кнопка «Очистить» на экране «Журнал»)."""
+        with self._lock:
+            self._lines.clear()
+        if self.path is not None:
+            with self._file_lock:
+                try:
+                    self.path.write_text("", encoding="utf-8")
+                except OSError:
+                    pass
+
     def _write(self, stamp: str, level: str, text: str) -> None:
         if self.path is None:
             return
