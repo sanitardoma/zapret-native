@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, loc
 from . import webui_dialogs as dialogs
 from . import webui_kit as k
 from . import webui_screens as screens
@@ -1141,6 +1141,7 @@ class Api:
             config.tls_mode = choice
         elif key == "lang":
             config.lang = choice
+            loc.set_lang(choice)
         elif key == "mode":
             config.mode = choice
         elif key == "autostart_boot":
@@ -2043,6 +2044,7 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     config = store.load()
     if zapret_dir:
         config.zapret_dir = zapret_dir
+    loc.set_lang(config.lang)
     journal = Journal(store.path.parent / "zapret-py.log")
     engine = ZapretEngine(config, journal, store.path.parent)
     scanner = Scanner(engine, config, journal)
@@ -2158,9 +2160,12 @@ def _cli() -> int:
     parser.add_argument("--out", help="записать HTML в файл вместо запуска окна")
     parser.add_argument("--screen", default="home", help="экран для демо-отрисовки")
     parser.add_argument("--overlay", choices=["palette", "wizard"], help="показать оверлей")
+    parser.add_argument("--lang", default="ru", help="язык подписей: ru или en")
     arguments = parser.parse_args()
     if arguments.demo:
+        loc.set_lang(arguments.lang)
         state = _demo_state(arguments.screen)
+        state.config.lang = "en" if arguments.lang.lower().startswith("en") else "ru"
         if arguments.overlay == "palette":
             state.palette_open = True
         elif arguments.overlay == "wizard":

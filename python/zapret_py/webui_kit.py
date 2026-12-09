@@ -13,6 +13,8 @@ import json
 import math
 import re
 
+from . import loc
+
 # --- палитра: ключи из native/src/Theme.cs ---
 BG = "bg"
 SIDEBAR = "sidebar"
@@ -91,6 +93,8 @@ def m(element: str, top: float = 0, right: float = 0, bottom: float = 0, left: f
 def t(text, size=12, color=None, *, weight=None, width=None, align=None,
       wrap=True, margin=None, k=None, cls="", line=None, family=None,
       trim=False) -> str:
+    # Ui.T: подпись переводится по русскому ключу (native/src/Loc.cs).
+    text = loc.t(str(text))
     css = st(
         font_size=f"{size}px",
         color=color or c(TEXT),
