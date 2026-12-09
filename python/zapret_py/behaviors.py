@@ -198,6 +198,7 @@ class Ticker:
         process_probe: Callable[[], set[str]] | None = None,
         network_probe: Callable[[], str] | None = None,
         fingerprint_probe: Callable[[], str] | None = None,
+        start_preset: Callable[[str], tuple[bool, str]] | None = None,
     ):
         self.config = config
         self.engine = engine
@@ -206,6 +207,7 @@ class Ticker:
         self.process_probe = process_probe or process_names
         self.network_probe = network_probe or network_name
         self.fingerprint_probe = fingerprint_probe or (lambda: "")
+        self.start_preset = start_preset or self._engine_start
         self._schedule_state: bool | None = None
         self._last_network = ""
         self._last_fingerprint = ""
@@ -241,7 +243,7 @@ class Ticker:
         if want:
             if self.engine.running:
                 return []
-            started, error = self.engine.start(self.config.preset)
+            started, error = self.start_preset(self.config.preset)
             if started:
                 self.journal.info(f"Расписание: включил обход ({self.config.schedule_on})")
                 return ["schedule:on"]
@@ -266,7 +268,7 @@ class Ticker:
         self.config.preset = preset
         self.journal.info(f"Профиль сети «{name}»: пресет {preset}")
         if self.engine.running:
-            self.engine.start(preset)
+            self.start_preset(preset)
         return [f"network:{name}"]
 
     def _fingerprint(self, now: dt.datetime) -> list[str]:
@@ -283,7 +285,7 @@ class Ticker:
         self.config.preset = preset
         self.journal.info(f"Сеть по отпечатку {value}: пресет {preset}")
         if self.engine.running:
-            self.engine.start(preset)
+            self.start_preset(preset)
         return [f"fingerprint:{value}"]
 
     def _hour(self, now: dt.datetime) -> list[str]:
@@ -295,7 +297,7 @@ class Ticker:
         self.config.preset = preset
         self.journal.info(f"Пресет по времени ({now.hour}:00): {preset}")
         if self.engine.running:
-            self.engine.start(preset)
+            self.start_preset(preset)
         return ["hour"]
 
     def _anti_cheat(self, now: dt.datetime) -> list[str]:
@@ -314,6 +316,10 @@ class Ticker:
             return ["anticheat:resume"]
         return []
 
+    def _engine_start(self, preset: str) -> tuple[bool, str]:
+        """Старт по умолчанию, если вызывающий не передал свой (UiState.start_preset)."""
+        return self.engine.start(preset)
+
     def _speed_watch(self, now: dt.datetime) -> list[str]:
         if not self.config.speed_watch:
             return []
@@ -325,11 +331,17 @@ class Ticker:
         mbps = float(self.speed_probe())
         self.config.last_speed_mbps = int(mbps)
         self.config.last_speed_at = time.time()
+        history = getattr(self.config, "speed_history", None)
+        if not isinstance(history, list):
+            history = []
+            self.config.speed_history = history
+        history.insert(0, {"mbps": int(mbps), "ping": 0, "at": time.time()})
+        del history[40:]
         if mbps < self.config.speed_watch_min_mbps and self.engine.running:
             self.journal.warn(
                 f"Сторож скорости: {mbps:.1f} Мбит/с < {self.config.speed_watch_min_mbps} — перезапускаю пресет"
             )
             self.engine.stop()
-            self.engine.start(self.config.preset)
+            self.start_preset(self.config.preset)
             return ["speed:restart"]
         return []

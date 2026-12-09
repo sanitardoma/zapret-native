@@ -217,6 +217,7 @@ class UiState:
             journal,
             network_probe=lambda: self.network_name,
             fingerprint_probe=lambda: self.fingerprint,
+            start_preset=self.start_preset,
         )
 
     # --- базовые свойства
@@ -878,7 +879,11 @@ class UiState:
 
     @property
     def update_available(self) -> str:
-        return ""
+        from . import updateguard
+
+        folder = Path(sys.executable).parent / "update"
+        return self._cached("update_folder", 5.0,
+                            lambda: updateguard.available_in_folder(str(folder))) or ""
 
     @property
     def diagnosis(self) -> dict[str, Any] | None:
@@ -1794,6 +1799,22 @@ class Api:
             self.state.journal.error(f"Возврат настроек: {error}")
         return self._render()
 
+    def _install_from_folder(self) -> dict[str, Any] | None:
+        """Обновление из папки update рядом с программой, если там есть exe."""
+        from . import updateguard
+
+        folder = Path(sys.executable).parent / "update"
+        if not updateguard.available_in_folder(str(folder)):
+            return None
+        ok, result = updateguard.install_from_folder(str(folder), str(Path(sys.executable)))
+        if not ok:
+            self.state.journal.error("Установка из папки update: " + result)
+            return self._render()
+        self.state.journal.info("Обновление из папки update: программа закроется и перезапустится")
+        if self._window is not None:
+            self._window.destroy()
+        return {}
+
     def act_check_updates(self) -> dict[str, Any]:
         from . import updateguard
 
@@ -1801,6 +1822,9 @@ class Api:
         if not url:
             self.state.journal.warn("Автообновление: не задан адрес манифеста")
             return {}
+        folder_result = self._install_from_folder()
+        if folder_result is not None:
+            return folder_result
         info = updateguard.check(url, self.state.version)
         if info.error and info.error != "обновлений нет":
             self.state.journal.warn("Автообновление: " + info.error)

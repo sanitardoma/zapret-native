@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -112,3 +113,49 @@ def install(url: str, target_exe: str, expected_sha: str = "") -> tuple[bool, st
     except OSError as error:
         return False, str(error)
     return True, script
+
+
+APPLY_SCRIPT = (
+    "@echo off\r\n"
+    "ping 127.0.0.1 -n 4 >nul\r\n"
+    'move /y "{staged}" "{target}" >nul\r\n'
+    'start "" "{target}"\r\n'
+    'del "%~f0"\r\n'
+)
+
+
+def available_in_folder(folder: str) -> str:
+    """Что лежит в папке update рядом с программой (Updater.Available)."""
+    directory = Path(folder)
+    try:
+        files = sorted(item.name for item in directory.glob("*.exe") if item.is_file())
+    except OSError:
+        return ""
+    return files[0] if files else ""
+
+
+def install_from_folder(folder: str, target_exe: str) -> tuple[bool, str]:
+    """Установить exe из папки update: копия рядом, скрипт замены и перезапуск."""
+    directory = Path(folder)
+    candidates = sorted(item for item in directory.glob("*.exe") if item.is_file())
+    if not candidates:
+        return False, "в папке update нет exe"
+    target = Path(target_exe)
+    staged = target.with_suffix(target.suffix + ".new")
+    try:
+        shutil.copyfile(candidates[0], staged)
+    except OSError as error:
+        return False, str(error)
+    script = target.parent / "apply-update.cmd"
+    try:
+        script.write_text(APPLY_SCRIPT.format(staged=staged, target=target),
+                          encoding="cp866", errors="replace")
+    except OSError as error:
+        return False, str(error)
+    try:
+        from .winproc import popen_hidden
+
+        popen_hidden(["cmd", "/c", str(script)], close_fds=True)
+    except OSError as error:
+        return False, str(error)
+    return True, str(script)
