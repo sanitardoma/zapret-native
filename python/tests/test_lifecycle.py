@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from zapret_py import webui
+from zapret_py import loc, webui
 from zapret_py.config import Config, ConfigStore
 from zapret_py.journal import Journal
 
@@ -74,9 +74,15 @@ class FakeTelegram:
 class FakeWindow:
     def __init__(self):
         self.hidden = False
+        self.destroyed = False
+        self.width = 1180
+        self.height = 780
 
     def hide(self):
         self.hidden = True
+
+    def destroy(self):
+        self.destroyed = True
 
 
 def make_state(tmp_path: Path, engine: FakeEngine | None = None, **values) -> webui.UiState:
@@ -176,3 +182,38 @@ def test_on_startup_hides_window(tmp_path: Path) -> None:
     state.window = FakeWindow()
     state.on_startup()
     assert state.window.hidden is True
+
+
+def test_header_has_exit_button(tmp_path: Path) -> None:
+    state = make_state(tmp_path)
+    html = webui._compose(state)
+    assert 'data-a="exit"' in html
+    assert "Выход" in html
+    loc.set_lang("en")
+    try:
+        html_en = webui._compose(state)
+        assert "Quit" in html_en
+    finally:
+        loc.set_lang("ru")
+
+
+def test_exit_always_stops_and_closes(tmp_path: Path) -> None:
+    engine = FakeEngine(running=True)
+    state = make_state(tmp_path, engine)
+    state.config.stop_on_exit = False
+    state.window = FakeWindow()
+    api = webui.Api(state)
+    api._window = state.window
+    api.act_exit()
+    assert engine.stopped == 1
+    assert state.incy.stopped == 1
+    assert state.tg.stopped == 1
+    assert state.window.destroyed is True
+
+
+def test_shutdown_is_idempotent(tmp_path: Path) -> None:
+    engine = FakeEngine(running=True)
+    state = make_state(tmp_path, engine)
+    state.shutdown(True)
+    state.shutdown(True)
+    assert engine.stopped == 1

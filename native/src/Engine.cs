@@ -651,7 +651,7 @@ namespace ZapretNative
     /// <summary>Общее состояние приложения: настройки, журнал, движки.</summary>
     public sealed class App
     {
-        public const string Version = "3.13.1";
+        public const string Version = "3.13.2";
 
         public readonly AppConfig Cfg;
         public readonly ConfigStore Store;
@@ -1843,11 +1843,11 @@ namespace ZapretNative
             return true;
         }
 
-        public void Shutdown()
+        public void Shutdown(bool force = false)
         {
             try
             {
-                if (Cfg.StopOnExit)
+                if (force || Cfg.StopOnExit)
                 {
                     if (Zapret.Running) Zapret.Stop();
                     if (Incy.Running) Incy.Stop();

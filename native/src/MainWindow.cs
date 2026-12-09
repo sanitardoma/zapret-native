@@ -344,9 +344,16 @@ namespace ZapretNative
                 _app.Log.Info("Всё выключено: обход, VPN, прокси");
                 Rebuild();
             });
-            off.Margin = new Thickness(8, 0, 12, 0);
+            off.Margin = new Thickness(8, 0, 0, 0);
             off.VerticalAlignment = VerticalAlignment.Center;
             right.Children.Add(off);
+            // Явный выход: отключает обход и VPN и закрывает программу вместе с треем,
+            // иначе крестик только прячет окно в трей.
+            var quit = Ui.Ghost("Выход", delegate { ExitApplication(); });
+            quit.Margin = new Thickness(8, 0, 12, 0);
+            quit.VerticalAlignment = VerticalAlignment.Center;
+            quit.ToolTip = "Отключить обход и VPN и закрыть программу";
+            right.Children.Add(quit);
             right.Children.Add(WindowButton("M5 12 H19", false, delegate { WindowState = WindowState.Minimized; }));
             _maxButton = WindowButton("M6 6 H18 V18 H6 Z", false, ToggleMaximize);
             right.Children.Add(_maxButton);
@@ -643,7 +650,7 @@ namespace ZapretNative
         {
             _exit = true;
             RemoveHotkeys();
-            try { _app.Shutdown(); }
+            try { _app.Shutdown(true); }
             catch { }
             try
             {

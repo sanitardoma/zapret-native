@@ -118,7 +118,8 @@ def header(state, active: str) -> str:
                                   min_width="0", cursor="default"), extra="data-drag=\"1\"")
     right = k.el(
         k.icon_button(k.ICON_MOON, "Светлая или тёмная тема", a=k.act("toggle_theme"))
-        + k.m(k.ghost("Отключить всё", a=k.act("stop_all")), left=8, right=12)
+        + k.m(k.ghost("Отключить всё", a=k.act("stop_all")), left=8)
+        + k.m(k.ghost("Выход", a=k.act("exit")), left=8, right=12)
         + window_button(k.ICON_MINUS, False, k.act("minimize"))
         + window_button(k.ICON_SQUARE, False, k.act("maximize"), k_key="maxGlyph")
         + window_button(k.ICON_CLOSE, True, k.act("close")),

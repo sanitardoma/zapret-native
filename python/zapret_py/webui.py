@@ -209,6 +209,7 @@ class UiState:
         self._bypass_started = False
         self._verify_at = 0.0
         self._verified_current = False
+        self._shutdown_done = False
         from .behaviors import Ticker
 
         self.ticker = Ticker(
@@ -708,15 +709,20 @@ class UiState:
                 self.config.zapret_latest_version = latest
                 self.save()
 
-    def shutdown(self) -> None:
-        """Выход: остановить обход/VPN, снять горячие клавиши, сохранить настройки."""
-        if self.config.stop_on_exit:
+    def shutdown(self, force: bool = False) -> None:
+        """Выход: остановить обход/VPN, снять трей и горячие клавиши, сохранить настройки."""
+        if getattr(self, "_shutdown_done", False):
+            return
+        self._shutdown_done = True
+        if force or self.config.stop_on_exit:
             for stoppable in (self.engine, self.incy, self.tg):
                 try:
                     stoppable.stop()
                 except Exception:  # noqa: BLE001,S112 - при выходе не мешаем
                     continue
             self.journal.info("Выход: обход и VPN остановлены")
+        if self.tray is not None:
+            self.tray.stop()
         manager = getattr(self, "_hotkeys", None)
         if manager is not None:
             manager.stop()
@@ -1093,7 +1099,7 @@ class Api:
         if isinstance(width, int) and isinstance(height, int):
             self.state.config.window_width = max(1000, width)
             self.state.config.window_height = max(660, height)
-        self.state.shutdown()
+        self.state.shutdown(True)
         if self.state.tray is not None:
             self.state.tray.stop()
         if self._window is not None:

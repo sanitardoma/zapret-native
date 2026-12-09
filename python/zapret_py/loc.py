@@ -20,6 +20,7 @@ MAP: dict[str, str] = {
     "Журнал": "Journal",
     "Настройки": "Settings",
     "Свернуть в трей": "Minimize to tray",
+    "Выход": "Quit",
     "Схема подключения и проверки": "Connection diagram and checks",
     "Сервисы, игры и стримы: что включает профиль": "Services, games and streams: what a profile enables",
     "Серверы, подключение и Telegram": "Servers, connection and Telegram",
