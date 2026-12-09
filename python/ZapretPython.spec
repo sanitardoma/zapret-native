@@ -1,19 +1,17 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_submodules
 
-# Web-интерфейс лежит отдельными файлами — кладём папку внутрь exe.
-# pywebview выбирает платформу в рантайме, поэтому его подмодули перечислены явно.
+hiddenimports = ['pystray._win32', 'PIL.Image']
+hiddenimports += collect_submodules('webview.platforms')
+hiddenimports += collect_submodules('webview.lib')
+
 
 a = Analysis(
     ['app.py'],
-    pathex=['.'],
+    pathex=[],
     binaries=[],
     datas=[('webui', 'webui')],
-    hiddenimports=[
-        'pystray._win32',
-        'PIL.Image',
-        'webview.platforms.winforms',
-        'webview.platforms.edgechromium',
-    ],
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
