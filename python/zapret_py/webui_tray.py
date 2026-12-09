@@ -56,6 +56,10 @@ class WebTray:
         return "Выход"
 
     @property
+    def started(self) -> bool:
+        return self._icon is not None
+
+    @property
     def active(self) -> bool:
         return bool(self.state.engine_running or self.state.incy_running)
 

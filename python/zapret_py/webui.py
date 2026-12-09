@@ -207,6 +207,8 @@ class UiState:
         self._restarts = 0
         self._last_restart = 0.0
         self._bypass_started = False
+        self._verify_at = 0.0
+        self._verified_current = False
         from .behaviors import Ticker
 
         self.ticker = Ticker(
@@ -438,8 +440,8 @@ class UiState:
         preset = self.scenario_preset(scenario)
         if preset:
             self.config.preset = preset
-            if self.engine.running and self.elevated:
-                self.engine.start(preset)
+            if self.engine_running and self.elevated:
+                self.start_preset(preset)
         self.journal.info("Сценарий: {}{}".format(scenario_title(scenario),
                                               " · пресет " + preset if preset else ""))
         self.save()
@@ -459,13 +461,8 @@ class UiState:
             self.scan.start()
             return ""
         preset = self.config.preset or self.scenario_preset(self.config.scenario)
-        started, error = self.engine.start(preset)
-        if not started:
-            return error
-        self._bypass_started = True
-        self._restarts = 0
-        self.save()
-        return ""
+        _, error = self.start_preset(preset)
+        return error
 
     def toggle_vpn(self) -> str:
         if self.incy.running:
@@ -630,6 +627,101 @@ class UiState:
         if value:
             self._cache["fingerprint"] = (time.monotonic(), value)
 
+    def start_preset(self, preset: str) -> tuple[bool, str]:
+        """Запуск пресета с запоминанием предыдущего (Engine.StartPreset)."""
+        if not preset:
+            return False, "не выбран пресет"
+        previous = str(self.config.preset or "")
+        if previous and previous != preset:
+            self.config.previous_preset = previous
+        started, error = self.engine.start(preset)
+        if not started:
+            return False, error
+        self.config.preset = preset
+        self._bypass_started = True
+        self._restarts = 0
+        if self.config.rollback_on_worse and self.config.previous_preset:
+            self._verify_at = time.monotonic() + 9
+            self._verified_current = False
+        self.save()
+        return True, ""
+
+    def verify_after_switch(self) -> None:
+        """Проверка после смены пресета и откат, если стало хуже (VerifyAfterSwitch)."""
+        if not self.config.rollback_on_worse or self._verified_current or not self._verify_at:
+            return
+        if time.monotonic() < self._verify_at:
+            return
+        self._verified_current = True
+        if not self.engine_running or self.scan.running:
+            return
+        previous = self.config.previous_preset
+        if not previous or previous.lower() == str(self.config.preset).lower():
+            return
+        threading.Thread(target=self._verify_worker, args=(previous,), daemon=True).start()
+
+    def _verify_worker(self, previous: str) -> None:
+        try:
+            results = run_checks(self.effective_targets(), self.config.check_timeout,
+                                 self.config.check_attempts, self.config.tls_mode)
+        except Exception as error:  # noqa: BLE001 - проверка не критична
+            self.journal.warn(f"Проверка после переключения: {error}")
+            return
+        ok = sum(1 for item in results if item.ok)
+        before = int(self.config.last_ok_count or 0)
+        self.config.last_ok_count = ok
+        self.save()
+        self.journal.info(f"Проверка после переключения: {ok} из {len(results)}")
+        if before > 0 and ok + 2 < before:
+            self.journal.warn(
+                f"Пресет {self.config.preset} хуже предыдущего ({ok} против {before}) — "
+                f"возвращаю {previous}")
+            self.notify("Откат пресета", f"{previous} оказался лучше — возвращаю")
+            self.start_preset(previous)
+
+    def notify(self, title: str, text: str) -> None:
+        """Уведомление в трее, как App.Notify."""
+        self.journal.info(f"{title}: {text}")
+        if self.tray is not None:
+            self.tray.notify(text, title)
+
+    def on_startup(self) -> None:
+        """После открытия окна: свёрнутый старт, обход при старте, версия zapret."""
+        if self.config.start_minimized and self.window is not None:
+            self.window.hide()
+            if self.tray is not None:
+                self.tray.hint()
+        threading.Thread(target=self._startup_worker, daemon=True).start()
+
+    def _startup_worker(self) -> None:
+        if self.config.start_bypass and self.elevated and not self.engine_running:
+            self.journal.info("Старт с обходом: включаю пресет")
+            error = self.toggle_bypass()
+            if error:
+                self.journal.warn(error)
+        if self.config.check_zapret_updates:
+            from . import zapret_tools
+
+            latest = zapret_tools.latest_version()
+            if latest:
+                self.config.zapret_latest_version = latest
+                self.save()
+
+    def shutdown(self) -> None:
+        """Выход: остановить обход/VPN, снять горячие клавиши, сохранить настройки."""
+        if self.config.stop_on_exit:
+            for stoppable in (self.engine, self.incy, self.tg):
+                try:
+                    stoppable.stop()
+                except Exception:  # noqa: BLE001,S112 - при выходе не мешаем
+                    continue
+            self.journal.info("Выход: обход и VPN остановлены")
+        manager = getattr(self, "_hotkeys", None)
+        if manager is not None:
+            manager.stop()
+            self._hotkeys = None
+        self.save()
+
     def periodic(self) -> None:
         """Аналог App.Watch(): расписание, сети, отпечаток, античит, сторожа."""
         now = time.monotonic()
@@ -649,6 +741,10 @@ class UiState:
             self.watchdog_tick()
         except Exception as error:  # noqa: BLE001
             self.journal.warn(f"Сторож обхода: {error}")
+        try:
+            self.verify_after_switch()
+        except Exception as error:  # noqa: BLE001
+            self.journal.warn(f"Проверка после переключения: {error}")
 
     def watchdog_tick(self) -> None:
         """Перезапуск упавшего winws2, как в App.Watch()."""
@@ -673,7 +769,7 @@ class UiState:
         self.journal.warn(
             f"Обход DPI упал — перезапускаю пресет (попытка {self._restarts} "
             f"из {self.config.watchdog_restarts})")
-        self.engine.start(preset)
+        self.start_preset(preset)
 
     @property
     def network_name(self) -> str:
@@ -980,15 +1076,21 @@ class Api:
         return {"render": True}
 
     def act_close(self) -> dict[str, Any]:
+        # Как в C#: крестик сворачивает в трей; без трея программа закрывается.
+        if self.state.tray is not None and self.state.tray.started:
+            return self.act_hide_to_tray()
+        self.act_exit()
+        return {}
+
+    def act_exit(self) -> dict[str, Any]:
         width = getattr(self._window, "width", None)
         height = getattr(self._window, "height", None)
         if isinstance(width, int) and isinstance(height, int):
             self.state.config.window_width = max(1000, width)
             self.state.config.window_height = max(660, height)
-        try:
-            self.state.save()
-        except Exception as error:  # noqa: BLE001 - окно закрывается в любом случае
-            self.state.journal.warn(f"Настройки окна не сохранены: {error}")
+        self.state.shutdown()
+        if self.state.tray is not None:
+            self.state.tray.stop()
         if self._window is not None:
             self._window.destroy()
         return {}
@@ -1040,10 +1142,7 @@ class Api:
         portable.restart_discord()
 
     def tray_exit(self) -> None:
-        if self.state.tray is not None:
-            self.state.tray.stop()
-        if self._window is not None:
-            self._window.destroy()
+        self.act_exit()
 
     def start_tray(self) -> bool:
         from .webui_tray import WebTray
@@ -2111,6 +2210,18 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     api._window = window
     state.window = window
     api.start_tray()
+
+    def on_loaded() -> None:
+        state.on_startup()
+
+    window.events.loaded += on_loaded
+
+    def on_closing() -> bool:
+        # Закрытие любым способом (Alt+F4): остановить обход, если включён StopOnExit.
+        state.shutdown()
+        return True
+
+    window.events.closing += on_closing
     webview.start()
     return 0
 
