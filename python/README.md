@@ -87,7 +87,7 @@ py -m zapret_py webui      # web (pywebview)
 
 Права администратора нужны только для `on`, `scan`, QUIC-блока и IPv6.
 
-Готовый exe: [preview-релиз python-v0.5.0](https://github.com/sanitardoma/zapret-native/releases/tag/python-v0.5.0)
+Готовый exe: [preview-релиз python-v0.5.1](https://github.com/sanitardoma/zapret-native/releases/tag/python-v0.5.1)
 (`ZapretPython.exe` + `SHA256SUMS-python.txt`; сборка — `python\build.ps1 -Exe`).
 
 ## Команды CLI
