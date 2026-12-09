@@ -5,6 +5,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from .winproc import run_hidden
+
 RULE_PREFIX = "ZapretNative Block QUIC"
 
 
@@ -84,7 +86,7 @@ def apply(include_discord: bool = False, dry_run: bool = False) -> tuple[int, li
     created = 0
     for command in commands:
         try:
-            completed = subprocess.run(command, capture_output=True, check=False, timeout=20)
+            completed = run_hidden(command, capture_output=True, check=False, timeout=20)
         except (OSError, subprocess.SubprocessError):
             continue
         if completed.returncode == 0:
@@ -97,7 +99,7 @@ def remove(dry_run: bool = False) -> list[str]:
     if dry_run:
         return [" ".join(command)]
     try:
-        subprocess.run(command, capture_output=True, check=False, timeout=20)
+        run_hidden(command, capture_output=True, check=False, timeout=20)
     except (OSError, subprocess.SubprocessError):
         pass
     return [" ".join(command)]
@@ -105,7 +107,7 @@ def remove(dry_run: bool = False) -> list[str]:
 
 def active() -> bool:
     try:
-        completed = subprocess.run(
+        completed = run_hidden(
             ["netsh", "advfirewall", "firewall", "show", "rule", f"name={RULE_PREFIX} - chrome.exe"],
             capture_output=True,
             check=False,

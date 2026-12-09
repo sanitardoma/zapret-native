@@ -1,0 +1,156 @@
+"""Скрытый запуск процессов и перечисление по именам — без окон консоли.
+
+Зачем: окно приложения — GUI без консоли (pywebview, PyInstaller ``--windowed``).
+Каждый ``subprocess.run(["tasklist", ...])`` или ``sc query`` запускает консольную
+программу, а без ``CREATE_NO_WINDOW`` Windows создаёт для неё новое окно консоли.
+Состояние опрашивается раз в секунду, поэтому оболочка мигала окнами и плодила
+``conhost.exe`` — вплоть до отказа системы.
+
+Здесь два средства:
+
+* :func:`run_hidden` — ``subprocess.run`` с ``CREATE_NO_WINDOW`` и скрытым окном;
+* :func:`process_ids` / :func:`all_process_names` — перечисление процессов через
+  снимок Toolhelp32, вообще без дочерних процессов (как в C#-версии).
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import subprocess
+from ctypes import wintypes
+
+CREATE_NO_WINDOW = 0x08000000
+TH32CS_SNAPPROCESS = 0x00000002
+PROCESS_TERMINATE = 0x0001
+MAX_PATH = 260
+
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", wintypes.WCHAR * MAX_PATH),
+    ]
+
+
+def startup_info():
+    """STARTUPINFO со скрытым окном: подстраховка к флагу CREATE_NO_WINDOW."""
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = subprocess.SW_HIDE
+    return info
+
+
+def run_hidden(arguments, *, timeout: float = 20, check: bool = False,
+               capture_output: bool = True, **kwargs) -> subprocess.CompletedProcess:
+    """Как subprocess.run, но без окна консоли (Windows)."""
+    if os.name == "nt":
+        kwargs.setdefault("creationflags", CREATE_NO_WINDOW)
+        kwargs.setdefault("startupinfo", startup_info())
+    return subprocess.run(
+        arguments,
+        capture_output=capture_output,
+        check=check,
+        timeout=timeout,
+        **kwargs,
+    )
+
+
+def _kernel32():
+    return ctypes.windll.kernel32
+
+
+def _bind_snapshot(kernel32) -> None:
+    kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+
+def all_process_names() -> set[str]:
+    """Имена запущенных процессов в нижнем регистре (снимок Toolhelp32)."""
+    if os.name != "nt":
+        return set()
+    kernel32 = _kernel32()
+    _bind_snapshot(kernel32)
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+        return set()
+    names: set[str] = set()
+    entry = PROCESSENTRY32W()
+    entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+    try:
+        if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+            return names
+        while True:
+            if entry.szExeFile:
+                names.add(entry.szExeFile.lower())
+            if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                break
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return names
+
+
+def process_ids(names) -> dict[str, list[int]]:
+    """Идентификаторы процессов по именам: {"winws2.exe": [123], ...}."""
+    wanted = [str(name).lower() for name in names]
+    result: dict[str, list[int]] = {name: [] for name in wanted}
+    if os.name != "nt" or not wanted:
+        return result
+    kernel32 = _kernel32()
+    _bind_snapshot(kernel32)
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+        return result
+    entry = PROCESSENTRY32W()
+    entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+    try:
+        if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+            return result
+        while True:
+            name = (entry.szExeFile or "").lower()
+            if name in result:
+                result[name].append(int(entry.th32ProcessID))
+            if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                break
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return result
+
+
+def terminate(pid: int) -> bool:
+    """Завершить процесс по идентификатору без taskkill (и без окна консоли)."""
+    if os.name != "nt" or not pid:
+        return False
+    kernel32 = _kernel32()
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, wintypes.UINT]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, int(pid))
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.TerminateProcess(handle, 1))
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def terminate_names(names) -> int:
+    """Завершить все процессы с указанными именами, вернуть их число."""
+    found = process_ids([str(name) for name in names])
+    count = 0
+    for pids in found.values():
+        for pid in pids:
+            if terminate(pid):
+                count += 1
+    return count

@@ -11,6 +11,7 @@ from pathlib import Path
 from .config import Config
 from .journal import Journal
 from .presets import parse
+from .winproc import process_ids, run_hidden, terminate
 
 CREATE_NO_WINDOW = 0x08000000
 WINWS_NAMES = ("winws2.exe", "winws.exe")
@@ -50,26 +51,10 @@ class ZapretEngine:
         return bool(self._find_processes())
 
     def _find_processes(self) -> list[int]:
-        """Идентификаторы чужих winws (через tasklist, без внешних зависимостей)."""
+        """Идентификаторы winws из снимка процессов: без tasklist и окон консоли."""
         found: list[int] = []
-        for name in WINWS_NAMES:
-            try:
-                completed = subprocess.run(
-                    ["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"],
-                    capture_output=True,
-                    check=False,
-                    timeout=10,
-                )
-            except (OSError, subprocess.SubprocessError):
-                continue
-            output = completed.stdout.decode("cp866", errors="replace")
-            for line in output.splitlines():
-                parts = [part.strip('"') for part in line.split('","')]
-                if len(parts) >= 2 and parts[0].lower() == name:
-                    try:
-                        found.append(int(parts[1]))
-                    except ValueError:
-                        continue
+        for pids in process_ids(WINWS_NAMES).values():
+            found.extend(pids)
         return found
 
     def our_pid(self) -> int:
@@ -83,7 +68,7 @@ class ZapretEngine:
     def service_state(self) -> str:
         """Служба zapret (старый способ запуска) — отдельно от нашего процесса."""
         try:
-            completed = subprocess.run(["sc", "query", "zapret"], capture_output=True, check=False, timeout=10)
+            completed = run_hidden(["sc", "query", "zapret"], capture_output=True, check=False, timeout=10)
         except (OSError, subprocess.SubprocessError):
             return "неизвестно"
         output = completed.stdout.decode("cp866", errors="replace").upper()
@@ -94,14 +79,14 @@ class ZapretEngine:
 
     def stop_service(self) -> bool:
         try:
-            completed = subprocess.run(["sc", "stop", "zapret"], capture_output=True, check=False, timeout=20)
+            completed = run_hidden(["sc", "stop", "zapret"], capture_output=True, check=False, timeout=20)
         except (OSError, subprocess.SubprocessError):
             return False
         return completed.returncode == 0
     def driver_state(self) -> str:
         for service in ("windivert", "WinDivert"):
             try:
-                completed = subprocess.run(
+                completed = run_hidden(
                     ["sc", "query", service], capture_output=True, check=False, timeout=10
                 )
             except (OSError, subprocess.SubprocessError):
@@ -209,10 +194,7 @@ class ZapretEngine:
                 except OSError:
                     pass
         for pid in self._find_processes():
-            try:
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False, timeout=10)
-            except (OSError, subprocess.SubprocessError):
-                continue
+            terminate(pid)
         if self.service_state() == "RUNNING":
             self.stop_service()
         if keep_preset:

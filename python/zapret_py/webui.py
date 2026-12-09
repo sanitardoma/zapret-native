@@ -224,20 +224,20 @@ class UiState:
         return is_admin()
 
     def mode_text(self) -> str:
-        if self.engine.running and self.incy.running:
+        if self.engine_running and self.incy_running:
             return "Обход DPI + VPN"
-        if self.engine.running:
+        if self.engine_running:
             return "Обход DPI"
-        if self.incy.running:
+        if self.incy_running:
             return "VPN"
         return "Прямой путь"
 
     def pill_sub_text(self) -> str:
         if self.scan.running:
             return "запуск обхода…"
-        if self.engine.running:
+        if self.engine_running:
             return "обход включён"
-        if self.incy.running:
+        if self.incy_running:
             return "только VPN"
         return "обход выключен"
 
@@ -529,6 +529,11 @@ class UiState:
         return len(self._cached("foreign", 3.0, self.engine.foreign_pids) or [])
 
     @property
+    def engine_running(self) -> bool:
+        """Состояние движка с коротким кэшем: опрос идёт раз в секунду."""
+        return bool(self._cached("engine", 0.7, lambda: self.engine.running))
+
+    @property
     def incy_installed(self) -> bool:
         return bool(self.incy.installed)
 
@@ -538,7 +543,7 @@ class UiState:
 
     @property
     def incy_running(self) -> bool:
-        return bool(self._cached("incy", 1.5, lambda: self.incy.running))
+        return bool(self._cached("incy", 2.0, lambda: self.incy.running))
 
     @property
     def vpn_port_open(self) -> bool:
@@ -675,7 +680,7 @@ class UiState:
 
     @property
     def tg_running(self) -> bool:
-        return bool(self._cached("tg", 1.5, lambda: self.tg.running))
+        return bool(self._cached("tg", 2.0, lambda: self.tg.running))
 
     @property
     def tg_link(self) -> str:
@@ -1721,8 +1726,8 @@ def _hwnd(window) -> int:
 
 def _home_snapshot(state: UiState) -> dict[str, Any]:
     """DashboardScreen.RefreshStatus: тексты и цвета без пересборки дерева."""
-    bypass = state.engine.running
-    vpn = state.incy.running
+    bypass = state.engine_running
+    vpn = state.incy_running
     scan = state.scan
     text = {
         "bypassState": "включён" if bypass else "выключен",

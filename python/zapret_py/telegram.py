@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .config import Config
 from .journal import Journal
+from .winproc import process_ids, terminate
 
 DOWNLOAD_URL = "https://github.com/Flowseal/tg-ws-proxy/releases/latest/download/TgWsProxy_windows.exe"
 API_URL = "https://api.github.com/repos/Flowseal/tg-ws-proxy/releases/latest"
@@ -48,24 +49,7 @@ class TelegramBridge:
         return bool(self._find_processes())
 
     def _find_processes(self) -> list[int]:
-        try:
-            completed = subprocess.run(
-                ["tasklist", "/FI", "IMAGENAME eq TgWsProxy_windows.exe", "/FO", "CSV", "/NH"],
-                capture_output=True,
-                check=False,
-                timeout=10,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return []
-        found: list[int] = []
-        for line in completed.stdout.decode("cp866", errors="replace").splitlines():
-            parts = [part.strip('"') for part in line.split('","')]
-            if len(parts) >= 2 and parts[0].lower() == "tgwsproxy_windows.exe":
-                try:
-                    found.append(int(parts[1]))
-                except ValueError:
-                    continue
-        return found
+        return process_ids(["TgWsProxy_windows.exe"]).get("tgwsproxy_windows.exe", [])
 
     def link_from_config(self) -> str:
         """Ссылка из %APPDATA%\\TgWsProxy\\config.json (port + secret)."""
@@ -200,10 +184,7 @@ class TelegramBridge:
                 except OSError:
                     pass
         for pid in self._find_processes():
-            try:
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False, timeout=10)
-            except (OSError, subprocess.SubprocessError):
-                continue
+            terminate(pid)
         self.journal.info("tg-ws-proxy остановлен")
 
     def open_link(self) -> bool:

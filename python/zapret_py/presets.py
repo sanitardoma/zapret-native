@@ -7,6 +7,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from .winproc import run_hidden
+
 EXE_NAMES = ("winws2.exe", "winws.exe")
 
 
@@ -75,7 +77,7 @@ def _probe_variables(zapret_dir: Path, timeout: float = 8.0) -> dict[str, str]:
     )
     try:
         script.write_text(body, encoding="ascii", errors="replace")
-        completed = subprocess.run(
+        completed = run_hidden(
             [os.environ.get("COMSPEC", "cmd.exe"), "/c", str(script)],
             cwd=str(zapret_dir),
             capture_output=True,

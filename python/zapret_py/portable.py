@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .winproc import terminate_names
+
 CREATE_NO_WINDOW = 0x08000000
 
 
@@ -32,11 +34,7 @@ def restart_discord(dry_run: bool = False) -> tuple[bool, list[str]]:
     commands.append(f'"{updates[0]}" --processStart Discord.exe')
     if dry_run:
         return True, commands
-    for name in ("Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe"):
-        try:
-            subprocess.run(["taskkill", "/IM", name, "/F"], capture_output=True, check=False, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            continue
+    terminate_names(("Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe"))
     try:
         subprocess.Popen(
             [str(updates[0]), "--processStart", "Discord.exe"],

@@ -6,6 +6,8 @@ import socket
 import subprocess
 from pathlib import Path
 
+from .winproc import process_ids, terminate
+
 CREATE_NO_WINDOW = 0x08000000
 
 
@@ -30,24 +32,7 @@ class Incy:
         if not self.exe:
             return []
         name = Path(self.exe).name
-        try:
-            completed = subprocess.run(
-                ["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"],
-                capture_output=True,
-                check=False,
-                timeout=10,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return []
-        found = []
-        for line in completed.stdout.decode("cp866", errors="replace").splitlines():
-            parts = [part.strip('"') for part in line.split('","')]
-            if len(parts) >= 2 and parts[0].lower() == name.lower():
-                try:
-                    found.append(int(parts[1]))
-                except ValueError:
-                    continue
-        return found
+        return process_ids([name]).get(name.lower(), [])
 
     @property
     def running(self) -> bool:
@@ -85,10 +70,7 @@ class Incy:
                     pass
         self._process = None
         for pid in self._processes():
-            try:
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False, timeout=10)
-            except (OSError, subprocess.SubprocessError):
-                continue
+            terminate(pid)
 
     def status(self) -> dict[str, object]:
         return {

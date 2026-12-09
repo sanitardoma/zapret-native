@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import subprocess
 
+from .winproc import run_hidden
+
 CONFLICT_PROCESSES = {
     "winws.exe": "старый winws",
     "winws2.exe": "winws2",
@@ -19,7 +21,7 @@ CONFLICT_PROCESSES = {
 
 def running_processes() -> set[str]:
     try:
-        completed = subprocess.run(
+        completed = run_hidden(
             ["tasklist", "/FO", "CSV", "/NH"],
             capture_output=True,
             check=False,
@@ -37,7 +39,7 @@ def running_processes() -> set[str]:
 
 def service_state() -> str:
     try:
-        completed = subprocess.run(["sc", "query", "zapret"], capture_output=True, check=False, timeout=10)
+        completed = run_hidden(["sc", "query", "zapret"], capture_output=True, check=False, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return "неизвестно"
     output = completed.stdout.decode("cp866", errors="replace").upper()

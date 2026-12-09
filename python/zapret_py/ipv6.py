@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import subprocess
 
+from .winproc import run_hidden
+
 
 def _powershell(command: str, timeout: int = 20) -> str:
     try:
-        completed = subprocess.run(
+        completed = run_hidden(
             ["powershell", "-NoProfile", "-Command", command],
             capture_output=True,
             check=False,

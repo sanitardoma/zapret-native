@@ -84,8 +84,8 @@ py -m zapret_py webui      # web (pywebview)
 
 Права администратора нужны только для `on`, `scan`, QUIC-блока и IPv6.
 
-Готовый exe: [preview-релиз](https://github.com/sanitardoma/zapret-native/releases/tag/python-v0.3.3)
-(сборка 0.3.3; новая — `python\build.ps1 -Exe`).
+Готовый exe: [preview-релиз python-v0.5.0](https://github.com/sanitardoma/zapret-native/releases/tag/python-v0.5.0)
+(`ZapretPython.exe` + `SHA256SUMS-python.txt`; сборка — `python\build.ps1 -Exe`).
 
 ## Команды CLI
 
@@ -137,9 +137,10 @@ python -m pytest -q --basetemp=.tmp\pt
 python -m ruff check zapret_py tests webui
 ```
 
-**71 тест**: ядро, стресс (потоки, LAN-прокси, журнал, конфиг), поведение, web-UI
+**77 тестов**: ядро, стресс (потоки, LAN-прокси, журнал, конфиг), поведение, web-UI
 (шесть экранов, действия, палитра, мастер), системные инструменты (MTU, версии, DoH,
-ipset, распаковка и перенос списков при обновлении zapret). Плюс `ruff` без замечаний.
+ipset, распаковка и перенос списков при обновлении zapret), скрытый запуск процессов
+(без окон консоли и без `tasklist`). Плюс `ruff` без замечаний.
 
 ## Отличия от C#-версии
 

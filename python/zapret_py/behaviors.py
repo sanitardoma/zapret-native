@@ -9,6 +9,7 @@ from collections.abc import Callable
 from .config import Config
 from .engine import ZapretEngine
 from .journal import Journal
+from .winproc import all_process_names, run_hidden
 
 
 def parse_time(text: str, fallback: dt.time) -> dt.time:
@@ -29,7 +30,7 @@ def in_schedule_window(now: dt.time, on: str, off: str) -> bool:
 
 def network_name() -> str:
     try:
-        completed = subprocess.run(
+        completed = run_hidden(
             ["netsh", "wlan", "show", "interfaces"],
             capture_output=True,
             check=False,
@@ -48,21 +49,8 @@ def network_name() -> str:
 
 
 def process_names() -> set[str]:
-    try:
-        completed = subprocess.run(
-            ["tasklist", "/FO", "CSV", "/NH"],
-            capture_output=True,
-            check=False,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return set()
-    names: set[str] = set()
-    for line in completed.stdout.decode("cp866", errors="replace").splitlines():
-        parts = [part.strip('"') for part in line.split('","')]
-        if len(parts) >= 2 and parts[0].lower().endswith(".exe"):
-            names.add(parts[0].lower())
-    return names
+    """Имена процессов из снимка Toolhelp32: без tasklist и окон консоли."""
+    return {name for name in all_process_names() if name.endswith(".exe")}
 
 
 def anti_cheat_hits(list_text: str, running: set[str]) -> list[str]:

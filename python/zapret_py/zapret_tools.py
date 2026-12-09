@@ -14,6 +14,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from .winproc import run_hidden
+
 USER_AGENT = "ZapretPy/0.5"
 REPO = "Flowseal/zapret-discord-youtube"
 VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/main/.service/version.txt"
@@ -35,7 +37,7 @@ def _decode(data: bytes) -> str:
 
 def _run(arguments: list[str], timeout: int = 20) -> tuple[bool, str]:
     try:
-        completed = subprocess.run(arguments, capture_output=True, check=False, timeout=timeout)
+        completed = run_hidden(arguments, capture_output=True, check=False, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as error:
         return False, str(error)
     output = _decode(completed.stdout) + _decode(completed.stderr)
@@ -52,7 +54,7 @@ def measure_mtu(host: str = "1.1.1.1", timeout: float = 1.0) -> int | None:
     """Подобрать MTU пингом с DF: 1472…1200, вернуть размер пакета + 28."""
     for size in range(1472, 1199, -20):
         try:
-            completed = subprocess.run(
+            completed = run_hidden(
                 ["ping", "-n", "1", "-f", "-l", str(size), "-w", str(int(timeout * 1000)), host],
                 capture_output=True,
                 check=False,
