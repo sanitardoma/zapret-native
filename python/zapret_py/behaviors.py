@@ -106,6 +106,7 @@ class Ticker:
         speed_probe: Callable[[], float] | None = None,
         process_probe: Callable[[], set[str]] | None = None,
         network_probe: Callable[[], str] | None = None,
+        fingerprint_probe: Callable[[], str] | None = None,
     ):
         self.config = config
         self.engine = engine
@@ -113,8 +114,10 @@ class Ticker:
         self.speed_probe = speed_probe or self._measure_speed
         self.process_probe = process_probe or process_names
         self.network_probe = network_probe or network_name
+        self.fingerprint_probe = fingerprint_probe or (lambda: "")
         self._schedule_state: bool | None = None
         self._last_network = ""
+        self._last_fingerprint = ""
         self._anti_paused = False
         self._last_speed_at = 0.0
 
@@ -127,7 +130,8 @@ class Ticker:
     def tick(self, now: dt.datetime | None = None) -> list[str]:
         moment = now or dt.datetime.now()
         actions: list[str] = []
-        for step in (self._schedule, self._network, self._hour, self._anti_cheat, self._speed_watch):
+        for step in (self._schedule, self._network, self._fingerprint, self._hour,
+                     self._anti_cheat, self._speed_watch):
             try:
                 actions.extend(step(moment))
             except Exception as error:  # noqa: BLE001 - тик не должен падать
@@ -173,6 +177,23 @@ class Ticker:
         if self.engine.running:
             self.engine.start(preset)
         return [f"network:{name}"]
+
+    def _fingerprint(self, now: dt.datetime) -> list[str]:
+        """Пресет по отпечатку сети: OUI шлюза + подсеть + DNS + MTU (NetworkTick)."""
+        if not self.config.net_profiles_enabled:
+            return []
+        value = self.fingerprint_probe()
+        if not value or value == self._last_fingerprint:
+            return []
+        self._last_fingerprint = value
+        preset = self.config.fingerprint_presets.get(value, "")
+        if not preset or preset == self.config.preset:
+            return []
+        self.config.preset = preset
+        self.journal.info(f"Сеть по отпечатку {value}: пресет {preset}")
+        if self.engine.running:
+            self.engine.start(preset)
+        return [f"fingerprint:{value}"]
 
     def _hour(self, now: dt.datetime) -> list[str]:
         if not self.config.time_of_day_presets:

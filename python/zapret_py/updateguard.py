@@ -94,3 +94,21 @@ def stage_update(url: str, target_exe: str, expected_sha: str = "") -> tuple[boo
     except OSError as write_error:
         return False, str(write_error)
     return True, str(script)
+
+
+def install(url: str, target_exe: str, expected_sha: str = "") -> tuple[bool, str]:
+    """Скачать обновление, подготовить замену и запустить скрипт (Updater.Install).
+
+    Скрипт ждёт выхода программы, заменяет exe и запускает новый. Вызывающий код
+    должен закрыть окно сразу после успеха.
+    """
+    ok, script = stage_update(url, target_exe, expected_sha)
+    if not ok:
+        return False, script
+    try:
+        from .winproc import popen_hidden
+
+        popen_hidden(["cmd", "/c", script], close_fds=True)
+    except OSError as error:
+        return False, str(error)
+    return True, script

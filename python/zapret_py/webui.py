@@ -189,6 +189,7 @@ class UiState:
         self.screen = "home"
         self.maximized = False
         self.window = None
+        self.tray = None
         self._scan_shown = -1
         self._cache: dict[str, tuple[float, Any]] = {}
         self._save_failed = False
@@ -202,6 +203,19 @@ class UiState:
         self.palette_index = 0
         self.wizard_open = False
         self.wizard_step = 0
+        self._last_watch = 0.0
+        self._restarts = 0
+        self._last_restart = 0.0
+        self._bypass_started = False
+        from .behaviors import Ticker
+
+        self.ticker = Ticker(
+            config,
+            engine,
+            journal,
+            network_probe=lambda: self.network_name,
+            fingerprint_probe=lambda: self.fingerprint,
+        )
 
     # --- базовые свойства
     @property
@@ -448,6 +462,8 @@ class UiState:
         started, error = self.engine.start(preset)
         if not started:
             return error
+        self._bypass_started = True
+        self._restarts = 0
         self.save()
         return ""
 
@@ -590,6 +606,76 @@ class UiState:
         return self._cached("doh", 120.0, zapret_tools.doh_state) or "неизвестно"
 
     @property
+    def fingerprint(self) -> str:
+        """Отпечаток сети: считается в фоне и кэшируется на 5 минут, как в C#."""
+        import threading
+
+        entry = self._cache.get("fingerprint")
+        if entry is None:
+            self._cache["fingerprint"] = (time.monotonic(), "")
+            threading.Thread(target=self._prime_fingerprint, daemon=True).start()
+            return ""
+        if time.monotonic() - entry[0] > 300:
+            threading.Thread(target=self._prime_fingerprint, daemon=True).start()
+        return entry[1]
+
+    def _prime_fingerprint(self) -> None:
+        from . import netinfo
+
+        try:
+            value = netinfo.fingerprint()
+        except Exception as error:  # noqa: BLE001 - отпечаток не критичен
+            self.journal.warn(f"Отпечаток сети: {error}")
+            return
+        if value:
+            self._cache["fingerprint"] = (time.monotonic(), value)
+
+    def periodic(self) -> None:
+        """Аналог App.Watch(): расписание, сети, отпечаток, античит, сторожа."""
+        now = time.monotonic()
+        if now - self._last_watch < 0.9:
+            return
+        self._last_watch = now
+        try:
+            self.ticker.tick()
+        except Exception as error:  # noqa: BLE001 - тик не должен ронять окно
+            self.journal.warn(f"Тик автоматизации: {error}")
+        if getattr(self.config, "tg_watchdog", False):
+            try:
+                self.tg.watchdog_tick()
+            except Exception as error:  # noqa: BLE001
+                self.journal.warn(f"Сторож Telegram: {error}")
+        try:
+            self.watchdog_tick()
+        except Exception as error:  # noqa: BLE001
+            self.journal.warn(f"Сторож обхода: {error}")
+
+    def watchdog_tick(self) -> None:
+        """Перезапуск упавшего winws2, как в App.Watch()."""
+        if not self.config.watchdog or not self.elevated:
+            return
+        if self.scan.running:
+            return
+        if self.engine_running:
+            if self._restarts and time.monotonic() - self._last_restart > 120:
+                self._restarts = 0
+            self._bypass_started = True
+            return
+        if not self._bypass_started:
+            return
+        if self._restarts >= max(0, int(self.config.watchdog_restarts)):
+            return
+        if time.monotonic() - self._last_restart < 8:
+            return
+        self._restarts += 1
+        self._last_restart = time.monotonic()
+        preset = self.config.preset or self.scenario_preset(self.config.scenario)
+        self.journal.warn(
+            f"Обход DPI упал — перезапускаю пресет (попытка {self._restarts} "
+            f"из {self.config.watchdog_restarts})")
+        self.engine.start(preset)
+
+    @property
     def network_name(self) -> str:
         from . import behaviors
 
@@ -597,10 +683,6 @@ class UiState:
             return behaviors.network_name()
         except Exception:  # noqa: BLE001
             return "неизвестно"
-
-    @property
-    def fingerprint(self) -> str:
-        return "неизвестно"
 
     @property
     def tls_title(self) -> str:
@@ -797,6 +879,9 @@ class Api:
 
     def tick(self) -> dict[str, Any]:
         state = self.state
+        state.periodic()
+        if state.tray is not None:
+            state.tray.update()
         snap: dict[str, Any] = {
             "text": {
                 "pillTitle": state.mode_text(),
@@ -903,6 +988,8 @@ class Api:
     def act_hide_to_tray(self) -> dict[str, Any]:
         if self._window is not None:
             self._window.hide()
+        if self.state.tray is not None:
+            self.state.tray.hint()
         return {}
 
     def act_begin_drag(self) -> dict[str, Any]:
@@ -918,6 +1005,46 @@ class Api:
 
     def act_drag_begin(self) -> dict[str, Any]:
         return self.act_begin_drag()
+
+    # --- трей (MainWindow.BuildTray)
+    def show_window(self) -> dict[str, Any]:
+        if self._window is not None:
+            self._window.show()
+            self._window.restore()
+        return {}
+
+    def palette_from_tray(self) -> dict[str, Any]:
+        self.show_window()
+        self.state.palette_open = True
+        self.state.palette_query = ""
+        self.state.palette_index = 0
+        return {"render": True}
+
+    def tray_toggle_bypass(self) -> None:
+        self.state.toggle_bypass()
+
+    def tray_toggle_vpn(self) -> None:
+        self.state.toggle_vpn()
+
+    def tray_restart_discord(self) -> None:
+        from . import portable
+
+        portable.restart_discord()
+
+    def tray_exit(self) -> None:
+        if self.state.tray is not None:
+            self.state.tray.stop()
+        if self._window is not None:
+            self._window.destroy()
+
+    def start_tray(self) -> bool:
+        from .webui_tray import WebTray
+
+        self.state.tray = WebTray(self.state)
+        started = self.state.tray.start(self)
+        if not started:
+            self.state.journal.warn("Трей недоступен: нужны pystray и Pillow")
+        return started
 
     # --- настройки
     def act_cfg_bool(self, key: str) -> dict[str, Any]:
@@ -1166,9 +1293,15 @@ class Api:
 
     def act_remember_network(self) -> dict[str, Any]:
         name = self.state.network_name
-        self.state.config.network_presets[name] = self.state.config.preset
+        preset = self.state.config.preset
+        self.state.config.network_presets[name] = preset
+        fingerprint = self.state.fingerprint
+        if fingerprint:
+            self.state.config.fingerprint_presets[fingerprint] = preset
+        self.state.config.net_profiles_enabled = True
         self.state.save()
-        self.state.journal.info(f"Сеть {name}: пресет {self.state.config.preset}")
+        self.state.journal.info(f"Сеть {name}: пресет {preset}" + (
+            f" · отпечаток {fingerprint}" if fingerprint else ""))
         return self._render()
 
     def act_remove_network(self, name: str) -> dict[str, Any]:
@@ -1562,14 +1695,15 @@ class Api:
             self.state.journal.info(f"Установлена последняя версия {self.state.version}")
             return {}
         target = str(Path(sys.executable).parent / "ZapretPython.exe")
-        ok, error = updateguard.stage_update(info.url, target, info.sha256)
-        if ok:
-            self.state.journal.info(
-                f"Обновление {info.latest} скачано и проверено; закройте программу и запустите "
-                f"apply-update.cmd рядом с exe")
-        else:
-            self.state.journal.error("Установка обновления: " + error)
-        return self._render()
+        ok, result = updateguard.install(info.url, target, info.sha256)
+        if not ok:
+            self.state.journal.error("Установка обновления: " + result)
+            return self._render()
+        self.state.journal.info(
+            f"Обновление {info.latest} скачано и проверено: программа закроется и перезапустится")
+        if self._window is not None:
+            self._window.destroy()
+        return {}
 
     # --- командная палитра (Ctrl+K)
     def act_show_palette(self) -> dict[str, Any]:
@@ -1696,6 +1830,8 @@ class Api:
 
     def toast(self, message: str) -> None:
         self.state.journal.info(str(message))
+        if self.state.tray is not None:
+            self.state.tray.notify(str(message))
 
 
 def _incy_tunnel_mode() -> str:
@@ -1941,6 +2077,7 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     )
     api._window = window
     state.window = window
+    api.start_tray()
     webview.start()
     return 0
 

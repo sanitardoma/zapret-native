@@ -63,6 +63,14 @@ def run_hidden(arguments, *, timeout: float = 20, check: bool = False,
     )
 
 
+def popen_hidden(arguments, **kwargs) -> subprocess.Popen:
+    """Popen без окна консоли: для фоновых скриптов и вспомогательных программ."""
+    if os.name == "nt":
+        kwargs.setdefault("creationflags", CREATE_NO_WINDOW)
+        kwargs.setdefault("startupinfo", startup_info())
+    return subprocess.Popen(arguments, **kwargs)
+
+
 def _kernel32():
     return ctypes.windll.kernel32
 

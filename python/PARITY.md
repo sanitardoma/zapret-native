@@ -41,6 +41,10 @@
 | `WizardWindow.cs` | `webui_dialogs.py` (`build_wizard`) | мастер первого запуска, 4 шага |
 | `PaletteWindow.cs` | `webui_dialogs.py` (`build_palette`) | палитра Ctrl+K, 15 команд |
 | `Engine.cs` (`App`) | `zapret_py/webui.py` (`UiState`, `Api`, `ScanView`) | состояние, действия, подбор, проверки |
+| `Engine.cs` (`Watch`, отпечаток) | `behaviors.py` (`Ticker`), `netinfo.py` | расписание, сети, часы, античит, отпечаток |
+| `MainWindow.cs` (трей) | `webui_tray.py` | меню, значок, уведомления |
+| `Platform.cs` (DoH, ipset, IncyInfo) | `zapret_tools.py` | DoH, ipset, версии, обновление zapret |
+| — (скрытый запуск процессов) | `winproc.py` | `CREATE_NO_WINDOW`, Toolhelp32, `TerminateProcess` |
 | `Model.cs` (`Profiles`) | `webui_profiles.py` (`PROFILES`) | каталог профилей |
 | `HealthScore.cs` | `zapret_py/health.py` | оценка 0–100 и подписи |
 | `ConfigStore.cs` | `zapret_py/config.py` | config.json, поля и значения по умолчанию |
@@ -80,9 +84,9 @@
 
 Остаётся:
 
-- замена exe «в один клик»: файл и скрипт готовятся, но применяются после закрытия программы;
-- уведомления трея (balloon) — у web-UI нет `NotifyIcon`;
-- отпечаток сети (OUI шлюза + подсеть + DNS + MTU) — в настройках показывается «определяется…»;
-- переключение TUN-режима INCY из программы (сейчас только чтение режима).
+- язык web-UI: экраны свёрстаны по-русски, английские подписи есть только в tkinter-GUI
+  и CLI (в C# переключается `Loc.Set`);
+- переключение TUN-режима INCY из программы (в C# он тоже только читается);
+- автозапуск: Python использует ключ `Run`, C# умеет задачу планировщика с правами.
 
 Эти пункты — очередь переноса; при переносе сначала делаем C#-поведение, потом здесь.
