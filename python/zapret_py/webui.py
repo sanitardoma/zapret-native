@@ -31,6 +31,7 @@ from .lanproxy import LanProxy
 from .presets import list_presets
 from .webui_profiles import PROFILES as PROFILES_INDEX
 
+
 def _assets_dir() -> Path:
     """Папка webui: рядом с исходниками или внутри собранного exe (PyInstaller)."""
     if getattr(sys, "frozen", False):
@@ -195,6 +196,7 @@ class UiState:
         self._journal_filter = "all"
         self._journal_search = ""
         self._domain_input = ""
+        self._hotkeys = None
         self.palette_open = False
         self.palette_query = ""
         self.palette_index = 0
@@ -305,6 +307,49 @@ class UiState:
         except OSError as error:
             self._save_failed = True
             self.journal.warn(f"Настройки не сохранены: {error}")
+
+    # --- глобальные горячие клавиши (MainWindow.InstallHotkeys)
+    def apply_hotkeys(self) -> None:
+        from .hotkeys import HotkeyManager
+
+        manager = getattr(self, "_hotkeys", None)
+        if manager is not None:
+            manager.stop()
+            self._hotkeys = None
+        if not self.config.hotkeys:
+            return
+        letters = {
+            "bypass": str(self.config.hotkey_bypass or "Z").strip().upper()[:1],
+            "vpn": str(self.config.hotkey_vpn or "V").strip().upper()[:1],
+            "discord": str(self.config.hotkey_discord or "D").strip().upper()[:1],
+        }
+        callbacks = {
+            "bypass": self.hotkey_bypass,
+            "vpn": self.hotkey_vpn,
+            "discord": self.hotkey_discord,
+        }
+        bindings = {}
+        for name, letter in letters.items():
+            if len(letter) == 1 and letter.isalpha():
+                bindings[f"Ctrl+Alt+{letter}"] = callbacks[name]
+        if not bindings:
+            return
+        self._hotkeys = HotkeyManager(bindings)
+        registered = self._hotkeys.start()
+        self.journal.info(
+            "Горячие клавиши: " + (" ".join(sorted(bindings)) if registered
+                                    else "заняты другой программой"))
+
+    def hotkey_bypass(self) -> None:
+        self.toggle_bypass()
+
+    def hotkey_vpn(self) -> None:
+        self.toggle_vpn()
+
+    def hotkey_discord(self) -> None:
+        from . import portable
+
+        portable.restart_discord()
 
     # --- проверки
     def checks_hint(self) -> str:
@@ -535,7 +580,9 @@ class UiState:
 
     @property
     def doh_state(self) -> str:
-        return "неизвестно"
+        from . import zapret_tools
+
+        return self._cached("doh", 120.0, zapret_tools.doh_state) or "неизвестно"
 
     @property
     def network_name(self) -> str:
@@ -581,15 +628,36 @@ class UiState:
 
     @property
     def tun_text(self) -> str:
-        return "TUN не проверяется в python-версии"
+        mode = self._cached("tun", 30.0, _incy_tunnel_mode) or "неизвестно"
+        if "tun" in mode.lower():
+            return "TUN включён"
+        if "system_proxy" in mode.lower():
+            return "SYSTEM_PROXY (только прокси)"
+        return mode
+
+    @property
+    def ipset_state(self) -> str:
+        from . import zapret_tools
+
+        return self._cached(
+            "ipset", 5.0, lambda: zapret_tools.ipset_state(self.config.zapret_dir)) or "unknown"
 
     @property
     def ipset_text(self) -> str:
-        return "не проверяется в python-версии"
+        state = self.ipset_state
+        if state == "loaded":
+            return "полный список загружен"
+        if state == "stub":
+            return "заглушка 203.0.113.113 — IP-правила не работают"
+        return {
+            "missing": "файла ipset-all.txt нет",
+            "empty": "файл пустой",
+            "unknown": "не удалось прочитать",
+        }.get(state, state)
 
     @property
     def ipset_ok(self) -> bool:
-        return True
+        return self.ipset_state == "loaded"
 
     @property
     def autostart_enabled(self) -> bool:
@@ -1021,10 +1089,12 @@ class Api:
         return self._render()
 
     def act_set_hotkeys(self, key: str) -> dict[str, Any]:
-        self.state.config.hotkeys = not bool(self.state.config.hotkeys)
+        config = self.state.config
+        config.hotkeys = not bool(config.hotkeys)
         self.state.save()
+        self.state.apply_hotkeys()
         self.state.journal.info("Горячие клавиши: %s" % (
-            "включены" if self.state.config.hotkeys else "выключены"))
+            "включены" if config.hotkeys else "выключены"))
         return self._render()
 
     def act_set_lan_allow(self, key: str) -> dict[str, Any]:
@@ -1059,8 +1129,20 @@ class Api:
         return self._render()
 
     def act_set_doh(self, key: str) -> dict[str, Any]:
-        self.state.journal.warn("DNS over HTTPS в python-версии пока не управляется")
-        return {}
+        from . import zapret_tools
+
+        current = self.state.doh_state
+        if "поддерж" in current:
+            self.state.journal.warn("DNS over HTTPS не поддерживается этой версией Windows")
+            return {}
+        enabled = current != "включён"
+        ok, error = zapret_tools.set_doh(enabled)
+        if ok:
+            self.state.journal.info("DNS over HTTPS: " + ("включён" if enabled else "выключен"))
+            self.state._cache.pop("doh", None)
+        else:
+            self.state.journal.warn("DNS over HTTPS: " + error)
+        return self._render()
 
     def act_toggle_ipv6(self) -> dict[str, Any]:
         from . import ipv6
@@ -1228,8 +1310,15 @@ class Api:
         return self._render()
 
     def act_restore_ipset(self) -> dict[str, Any]:
-        self.state.journal.warn("ipset в python-версии пока не восстанавливается")
-        return {}
+        from . import zapret_tools
+
+        ok, error = zapret_tools.restore_ipset(self.state.config.zapret_dir)
+        if ok:
+            self.state._cache.pop("ipset", None)
+            self.state.journal.info("ipset восстановлен из ipset-all.txt.backup")
+        else:
+            self.state.journal.warn("ipset: " + error)
+        return self._render()
 
     def act_check_zapret_version(self) -> dict[str, Any]:
         from . import zapret_tools
@@ -1259,8 +1348,36 @@ class Api:
         return {}
 
     def act_update_zapret(self) -> dict[str, Any]:
-        self.state.journal.warn("Обновление zapret из приложения в python-версии пока не поддерживается")
-        return {}
+        # Как в C#: сначала подтверждение (MessageBox → window.confirm), потом загрузка.
+        return {"confirm": {
+            "text": "Скачать последнюю версию zapret с GitHub, распаковать рядом и переключить "
+                    "программу? Пользовательские списки переносятся.",
+            "action": "update_zapret_confirm",
+        }}
+
+    def act_update_zapret_confirm(self) -> dict[str, Any]:
+        from . import zapret_tools
+
+        current = self.state.config.zapret_dir
+        self.state.journal.info("Обновление zapret: скачиваю последний релиз…")
+
+        def worker() -> None:
+            new_dir, error = zapret_tools.prepare_update(
+                current, log=self.state.journal.info)
+            if error:
+                self.state.journal.error("Обновление zapret: " + error)
+                return
+            self.state.config.zapret_dir = new_dir
+            self.state.config.presets = list_presets(new_dir)
+            if self.state.config.presets and (
+                    self.state.config.preset not in self.state.config.presets):
+                self.state.config.preset = "general.bat" if "general.bat" in self.state.config.presets \
+                    else self.state.config.presets[0]
+            self.state.save()
+            self.state.journal.info(f"Обновление zapret завершено: {new_dir}")
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self._render()
 
     def act_open_config(self) -> dict[str, Any]:
         _open_path(str(self.state.store.path))
@@ -1425,8 +1542,29 @@ class Api:
         return self._render()
 
     def act_install_update(self) -> dict[str, Any]:
-        self.state.journal.warn("Установка обновления: соберите новую версию и замените файл")
-        return {}
+        """Скачать обновление по манифесту и подготовить замену exe (как Updater.Install)."""
+        from . import updateguard
+
+        url = str(getattr(self.state.config, "update_manifest_url", "") or "")
+        if not url:
+            self.state.journal.warn("Автообновление: не задан адрес манифеста")
+            return {}
+        info = updateguard.check(url, self.state.version)
+        if info.error and info.error != "обновлений нет":
+            self.state.journal.warn("Автообновление: " + info.error)
+            return {}
+        if not updateguard.is_newer(info.latest, self.state.version):
+            self.state.journal.info(f"Установлена последняя версия {self.state.version}")
+            return {}
+        target = str(Path(sys.executable).parent / "ZapretPython.exe")
+        ok, error = updateguard.stage_update(info.url, target, info.sha256)
+        if ok:
+            self.state.journal.info(
+                f"Обновление {info.latest} скачано и проверено; закройте программу и запустите "
+                f"apply-update.cmd рядом с exe")
+        else:
+            self.state.journal.error("Установка обновления: " + error)
+        return self._render()
 
     # --- командная палитра (Ctrl+K)
     def act_show_palette(self) -> dict[str, Any]:
@@ -1553,6 +1691,20 @@ class Api:
 
     def toast(self, message: str) -> None:
         self.state.journal.info(str(message))
+
+
+def _incy_tunnel_mode() -> str:
+    """Режим туннеля INCY из %LOCALAPPDATA%\\INCY\\preferences.json (IncyInfo.TunnelMode)."""
+    import re
+
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    file = Path(base) / "INCY" / "preferences.json"
+    try:
+        text = file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "неизвестно"
+    match = re.search(r'"tunnelMode"\s*:\s*"([^"]+)"', text)
+    return match.group(1) if match else "неизвестно"
 
 
 def _hwnd(window) -> int:
@@ -1758,6 +1910,7 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     state = UiState(store, config, journal, engine, scanner, incy, telegram)
     api = Api(state)
     state.wizard_open = not bool(getattr(config, "wizard_done", False))
+    state.apply_hotkeys()
 
     try:
         import webview

@@ -118,6 +118,11 @@
       pending = p.call(name, args || []);
       var res = await pending;
       pending = null;
+      // C# спрашивает подтверждение через MessageBox; здесь — через confirm().
+      if (res && res.confirm) {
+        if (window.confirm(res.confirm.text)) await call(res.confirm.action, []);
+        return res;
+      }
       if (res && res.error) {
         toast(res.error);
         return res;
