@@ -58,22 +58,28 @@ def anti_cheat_hits(list_text: str, running: set[str]) -> list[str]:
     return [name for name in wanted if any(name == item or name in item for item in running)]
 
 
+TASK_NAME = "ZapretNative"
+WATCHDOG_TASK = TASK_NAME + ".Ensure"
+RUN_KEY = "ZapretNative"
+
+
 def autostart_command() -> str:
     return '"{exe}" --minimized'
 
 
-def autostart_enabled() -> bool:
+def _run_key_exists() -> bool:
     try:
         import winreg
 
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
-            value, _ = winreg.QueryValueEx(key, "ZapretNative")
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+            value, _ = winreg.QueryValueEx(key, RUN_KEY)
             return bool(value)
     except (OSError, ImportError):
         return False
 
 
-def set_autostart(enabled: bool, exe_path: str) -> bool:
+def _write_run_key(exe_path: str) -> bool:
     try:
         import winreg
 
@@ -83,16 +89,101 @@ def set_autostart(enabled: bool, exe_path: str) -> bool:
             0,
             winreg.KEY_SET_VALUE,
         ) as key:
-            if enabled:
-                winreg.SetValueEx(key, "ZapretNative", 0, winreg.REG_SZ, autostart_command().format(exe=exe_path))
-            else:
-                try:
-                    winreg.DeleteValue(key, "ZapretNative")
-                except FileNotFoundError:
-                    pass
+            winreg.SetValueEx(key, RUN_KEY, 0, winreg.REG_SZ,
+                              autostart_command().format(exe=exe_path))
         return True
     except (OSError, ImportError):
         return False
+
+
+def _remove_run_key() -> None:
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as key:
+            winreg.DeleteValue(key, RUN_KEY)
+    except (OSError, ImportError, FileNotFoundError):
+        pass
+
+
+def _schtasks(arguments: list[str]) -> bool:
+    from .winproc import run_hidden
+
+    try:
+        completed = run_hidden(["schtasks", *arguments], timeout=20)
+    except OSError:
+        return False
+    return completed.returncode == 0
+
+
+def autostart_task_args(exe_path: str, boot: bool) -> list[str]:
+    """Аргументы задачи автозапуска: ONLOGON или ONSTART с правами, как в C#."""
+    arguments = ["/Create", "/F", "/SC", "ONSTART" if boot else "ONLOGON", "/RL", "HIGHEST"]
+    if boot:
+        arguments += ["/DELAY", "0000:30"]
+    arguments += ["/TN", TASK_NAME, "/TR", f'"{exe_path}" --minimized']
+    return arguments
+
+
+def watchdog_task_args(exe_path: str) -> list[str]:
+    """Сторожевая задача: раз в 5 минут запускает программу с --ensure."""
+    return ["/Create", "/F", "/SC", "MINUTE", "/MO", "5", "/RL", "HIGHEST",
+            "/TN", WATCHDOG_TASK, "/TR", f'"{exe_path}" --ensure']
+
+
+def task_exists(name: str = TASK_NAME) -> bool:
+    return _schtasks(["/Query", "/TN", name])
+
+
+def apply_autostart(enabled: bool, exe_path: str, boot: bool = False) -> bool:
+    """Задача планировщика с правами; если не удалась — ключ Run без прав."""
+    if enabled:
+        if _schtasks(autostart_task_args(exe_path, boot)):
+            _remove_run_key()
+            return True
+        return _write_run_key(exe_path)
+    _schtasks(["/Delete", "/F", "/TN", TASK_NAME])
+    _remove_run_key()
+    return True
+
+
+def apply_watchdog_task(enabled: bool, exe_path: str) -> bool:
+    if enabled:
+        return _schtasks(watchdog_task_args(exe_path))
+    return _schtasks(["/Delete", "/F", "/TN", WATCHDOG_TASK])
+
+
+def autostart_mode() -> str:
+    if task_exists():
+        return "task"
+    return "run" if _run_key_exists() else "none"
+
+
+def autostart_at_boot() -> bool:
+    from .winproc import run_hidden
+
+    try:
+        completed = run_hidden(["schtasks", "/Query", "/TN", TASK_NAME, "/XML"], timeout=20)
+    except OSError:
+        return False
+    if completed.returncode != 0:
+        return False
+    text = completed.stdout.decode("utf-8", errors="replace")
+    return "<BootTrigger>" in text
+
+
+def autostart_enabled() -> bool:
+    return autostart_mode() != "none"
+
+
+def set_autostart(enabled: bool, exe_path: str) -> bool:
+    """Совместимость с CLI/GUI: без загрузочного триггера."""
+    return apply_autostart(enabled, exe_path, boot=False)
 
 
 class Ticker:

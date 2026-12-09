@@ -754,7 +754,15 @@ class UiState:
 
     @property
     def autostart_mode_text(self) -> str:
-        return "задача с наивысшими правами (при входе)" if self.autostart_enabled else "выключен"
+        from . import behaviors
+
+        mode = self._cached("autostart_mode", 5.0, behaviors.autostart_mode) or "none"
+        if mode == "task":
+            return ("задача с наивысшими правами"
+                    + (" (при загрузке)" if behaviors.autostart_at_boot() else " (при входе)"))
+        if mode == "run":
+            return "ключ Run без прав"
+        return "выключен"
 
     @property
     def tg_configured(self) -> bool:
@@ -1052,6 +1060,12 @@ class Api:
             return {"error": "нет настройки " + key}
         setattr(self.state.config, key, not bool(getattr(self.state.config, key)))
         self.state.save()
+        if key == "auto_restart":
+            import sys
+
+            from . import behaviors
+
+            behaviors.apply_watchdog_task(bool(self.state.config.auto_restart), sys.executable)
         return {"render": True}
 
     def set_text(self, key: str, value: str) -> dict[str, Any]:
@@ -1146,6 +1160,12 @@ class Api:
             config.mode = choice
         elif key == "autostart_boot":
             config.autostart_boot = choice == "1"
+            if config.autostart:
+                import sys
+
+                from . import behaviors
+
+                behaviors.apply_autostart(True, sys.executable, config.autostart_boot)
         self.state.save()
         return self._render()
 
@@ -1537,12 +1557,23 @@ class Api:
     def act_set_autostart(self) -> dict[str, Any]:
         from . import behaviors
 
+        config = self.state.config
         enabled = not behaviors.autostart_enabled()
         import sys
 
-        ok = behaviors.set_autostart(enabled, sys.executable)
-        self.state.journal.info("Автозапуск: %s" % ("включён" if ok and enabled else
-                                                   "выключен" if ok else "не удалось"))
+        ok = behaviors.apply_autostart(enabled, sys.executable, config.autostart_boot)
+        if ok:
+            config.autostart = enabled
+            self.state.save()
+            if enabled:
+                mode = behaviors.autostart_mode()
+                self.state.journal.info(
+                    "Автозапуск включён: " + ("задача планировщика с правами" if mode == "task"
+                                              else "ключ Run без прав"))
+            else:
+                self.state.journal.info("Автозапуск выключен")
+        else:
+            self.state.journal.warn("Автозапуск: не удалось изменить задачу")
         return self._render()
 
     def act_restart_discord(self) -> dict[str, Any]:
