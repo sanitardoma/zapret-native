@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import subprocess
 import threading
 import time
@@ -61,9 +62,20 @@ class ZapretEngine:
         with self._lock:
             return self._process.pid if self._process is not None and self._process.poll() is None else 0
 
+    def service_pid(self) -> int:
+        """PID службы zapret (sc queryex): её winws — не «чужие», а штатная служба."""
+        try:
+            completed = run_hidden(["sc", "queryex", "zapret"], capture_output=True, check=False, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return 0
+        text = completed.stdout.decode("cp866", errors="replace")
+        match = re.search(r"PID\s*:\s*(\d+)", text)
+        return int(match.group(1)) if match else 0
+
     def foreign_pids(self) -> list[int]:
         ours = self.our_pid()
-        return [pid for pid in self._find_processes() if pid != ours]
+        service = self.service_pid() if self.service_state() == "RUNNING" else 0
+        return [pid for pid in self._find_processes() if pid != ours and pid != service]
 
     def service_state(self) -> str:
         """Служба zapret (старый способ запуска) — отдельно от нашего процесса."""

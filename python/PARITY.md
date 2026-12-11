@@ -7,24 +7,25 @@
 
 ## 1. Как переносить правку из Python в C#
 
-1. Измените C#-версию и проверьте её (`native\Build-Native.ps1`, self-tests).
-2. Найдите в таблице ниже файл-аналог и внесите ту же правку **тем же порядком строк**:
-   структура web-UI повторяет `Screens.cs`, поэтому строки идут один к одному.
-3. Если менялись цвета, отступы, размеры или шрифты — правьте `webui/app.css` и
-   `zapret_py/webui_kit.py` (там `Theme.cs` и `Ui.cs`), а не отдельные экраны.
-4. Прогоните проверки:
+1. Измените **Python-версию** и прогоните проверки:
    ```powershell
    py -m pytest -q --basetemp=.tmp\pt
    py -m ruff check zapret_py tests webui
    py -m zapret_py.webui --demo --screen settings --out ..\..\work\check.html
    ```
-5. Сверьте вид с C#: скриншоты `native/screenshots/*.png` сняты на 120 % DPI.
-   Рендер для сравнения — headless Edge с тем же масштабом:
+2. Найдите в таблице ниже C#-аналог и внесите ту же правку **тем же порядком строк**:
+   структура web-UI повторяет `Screens.cs`, поэтому строки идут один к одному.
+3. Если менялись цвета, отступы, размеры или шрифты — правьте `webui/app.css` и
+   `zapret_py/webui_kit.py` (там `Theme.cs` и `Ui.cs`), а не отдельные экраны.
+4. Соберите C# и прогоните его self-tests:
+   `native\Build-Native.ps1`, затем `ZapretNative.exe --no-elevate --selftest:unit` (и другие режимы).
+5. Сверьте вид: скриншоты `native/screenshots/*.png` сняты на 120 % DPI.
+   Рендер Python для сравнения — headless Edge с тем же масштабом:
    ```powershell
    msedge --headless=new --force-device-scale-factor=1.2 --window-size=1167,771 `
      --screenshot=out.png --disable-features=OverlayScrollbar,FluentOverlayScrollbar check.html
    ```
-6. Обновите `CHANGELOG.md` (раздел Python) и, если менялся вид, скриншоты в `docs/`.
+6. Обновите `CHANGELOG.md` (разделы Python и C#) и, если менялся вид, скриншоты в `docs/`.
 
 ## 2. Карта файлов
 
