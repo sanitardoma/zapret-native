@@ -1,7 +1,7 @@
 # Запрет — нативная оболочка обхода DPI для Windows
 
 [![build](https://github.com/sanitardoma/zapret-native/actions/workflows/build.yml/badge.svg)](../../actions)
-[![release](https://img.shields.io/badge/version-3.13.1-2ea043)](../../releases)
+[![release](https://img.shields.io/badge/version-3.13.3-2ea043)](../../releases)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4)](#требования)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -76,7 +76,7 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 в корне репозитория.
 ## Две версии
 
-- **[`native/`](native/)** — основная C#/WPF-версия 3.13.1: полный набор функций, из неё собран релизный ZIP.
+- **[`native/`](native/)** — основная C#/WPF-версия 3.13.3: полный набор функций, из неё собран релизный ZIP.
 - **[`python/`](python/)** — полнофункциональный Python-порт: обход, проверки, автоподбор, Telegram, LAN-прокси, web-UI и tkinter-GUI.
   Подробности — [python/README.md](python/README.md).
 
