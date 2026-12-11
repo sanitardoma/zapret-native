@@ -47,3 +47,15 @@ def test_check_bad_manifest(monkeypatch) -> None:
     info = updateguard.check("https://manifest", "4.0.0")
     assert info.available is False
     assert info.error
+
+def test_update_command_no_updates_is_success(monkeypatch) -> None:
+    import types
+
+    from zapret_py import cli
+
+    class _Info:
+        error = "обновлений нет"
+
+    monkeypatch.setattr(cli, "_build", lambda args: (None, Config(), None, None))
+    monkeypatch.setattr("zapret_py.updateguard.check", lambda url, version: _Info())
+    assert cli.command_update(types.SimpleNamespace(url="")) == 0

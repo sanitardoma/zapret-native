@@ -549,7 +549,8 @@ def command_update(args: argparse.Namespace) -> int:
     info = check(args.url or config.update_manifest_url, __version__)
     if info.error:
         print(info.error)
-        return 1
+        # «обновлений нет» — это успешная проверка, а не ошибка.
+        return 0 if info.error == "обновлений нет" else 1
     print(f"Доступно обновление: {info.latest}")
     print(info.url)
     if info.notes:
