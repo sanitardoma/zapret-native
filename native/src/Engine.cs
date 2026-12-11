@@ -651,7 +651,7 @@ namespace ZapretNative
     /// <summary>Общее состояние приложения: настройки, журнал, движки.</summary>
     public sealed class App
     {
-        public const string Version = "3.13.2";
+        public const string Version = "3.13.3";
 
         public readonly AppConfig Cfg;
         public readonly ConfigStore Store;

@@ -58,9 +58,27 @@ namespace ZapretNative
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            _title = new TextBlock { FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = Theme.P.Text };
-            Grid.SetRow(_title, 0);
-            root.Children.Add(_title);
+            var titleRow = new Grid();
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _title = new TextBlock
+            {
+                FontSize = 22,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.P.Text,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            // Тянуть окно можно только за заголовок: иначе DragMove на всём окне
+            // съедал нажатия кнопок и мастер нельзя было пропустить.
+            _title.MouseLeftButtonDown += delegate { try { DragMove(); } catch { } };
+            Grid.SetColumn(_title, 0);
+            titleRow.Children.Add(_title);
+            var close = Ui.IconButton("M6 6 L18 18 M18 6 L6 18", "Закрыть", delegate { Finish(false); });
+            close.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(close, 1);
+            titleRow.Children.Add(close);
+            Grid.SetRow(titleRow, 0);
+            root.Children.Add(titleRow);
 
             var content = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
             _body = new TextBlock { FontSize = 13, Foreground = Theme.P.TextDim, TextWrapping = TextWrapping.Wrap, LineHeight = 20 };
@@ -97,7 +115,15 @@ namespace ZapretNative
             root.Children.Add(actions);
 
             Content = root;
-            MouseLeftButtonDown += delegate { try { DragMove(); } catch { } };
+            // Esc закрывает мастер как «Пропустить»: на случай, если кнопки не под рукой.
+            PreviewKeyDown += delegate (object sender, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    Finish(false);
+                }
+            };
         }
 
         private void ChooseFolder()

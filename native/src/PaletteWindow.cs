@@ -135,7 +135,6 @@ namespace ZapretNative
             root.Child = grid;
             Content = root;
             PreviewKeyDown += OnKey;
-            MouseLeftButtonDown += delegate { try { DragMove(); } catch { } };
         }
 
         private void Filter(string text)
