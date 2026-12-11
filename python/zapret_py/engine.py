@@ -12,7 +12,7 @@ from pathlib import Path
 from .config import Config
 from .journal import Journal
 from .presets import parse
-from .winproc import process_ids, run_hidden, terminate
+from .winproc import process_ids, process_path, run_hidden, terminate
 
 CREATE_NO_WINDOW = 0x08000000
 WINWS_NAMES = ("winws2.exe", "winws.exe")
@@ -73,9 +73,25 @@ class ZapretEngine:
         return int(match.group(1)) if match else 0
 
     def foreign_pids(self) -> list[int]:
+        """Winws вне папки zapret: процессы службы из той же папки — не «чужие» (как в C#)."""
         ours = self.our_pid()
-        service = self.service_pid() if self.service_state() == "RUNNING" else 0
-        return [pid for pid in self._find_processes() if pid != ours and pid != service]
+        root = ""
+        try:
+            if self.config.zapret_dir:
+                root = str(Path(self.config.zapret_dir).resolve()).rstrip("\\").lower() + "\\"
+        except OSError:
+            root = ""
+        result: list[int] = []
+        for pid in self._find_processes():
+            if pid == ours:
+                continue
+            path = process_path(pid).lower()
+            if not path:
+                continue
+            if root and path.startswith(root):
+                continue
+            result.append(pid)
+        return result
 
     def service_state(self) -> str:
         """Служба zapret (старый способ запуска) — отдельно от нашего процесса."""

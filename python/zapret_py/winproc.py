@@ -196,3 +196,28 @@ def focus_existing_window(title: str = "Запрет — обход блокир
     user32.ShowWindow(ctypes.c_void_p(handle), 9)
     user32.SetForegroundWindow(ctypes.c_void_p(handle))
     return True
+
+def process_path(pid: int) -> str:
+    """Полный путь exe процесса (QueryFullProcessImageNameW); пусто, если нет прав."""
+    if os.name != "nt" or not pid:
+        return ""
+    kernel32 = _kernel32()
+    process_query_limited_information = 0x1000
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, wintypes.DWORD,
+                                                    wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenProcess(process_query_limited_information, False, int(pid))
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(32768)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return ""
+        return buffer.value
+    finally:
+        kernel32.CloseHandle(handle)
