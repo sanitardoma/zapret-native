@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from . import browserproxy
 from . import webui_kit as k
 
 
@@ -114,7 +115,16 @@ def _stability_rows(state) -> str:
                     "cfg_bool", "stop_on_exit"),
         _switch_row("Kill switch: блокировать трафик, если обход упал", None,
                     state.config.kill_switch, "cfg_bool", "kill_switch"),
-        _switch_row("Следить за winws2 и перезапускать", None, state.config.watchdog,
+        k.row_item("Браузерный VPN (PAC)", "Выбранные сайты идут через INCY, остальное — напрямую",
+               k.picker(browserproxy.TITLES,
+                        browserproxy.MODES.index(state.config.browser_vpn_mode)
+                        if state.config.browser_vpn_mode in browserproxy.MODES else 0,
+                        a=k.act("browser_vpn", state.config.browser_vpn_mode))),
+    k.row_item("Список сайтов для браузерного VPN", None,
+               k.ghost("Открыть список", a=k.act("browser_list"))),
+    _switch_row("Голос Discord в браузерном режиме", None, state.config.browser_voice,
+                "cfg_bool", "browser_voice"),
+    _switch_row("Следить за winws2 и перезапускать", None, state.config.watchdog,
                     "cfg_bool", "watchdog"),
         k.row_item("Таймаут проверки", "Сколько ждать ответа в одной попытке",
                    _picker(timeouts, timeout_index, "check_timeout", width=120)),

@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, browserpreset, killswitch, loc
+from . import __version__, browserpreset, browserprobe, browserproxy, killswitch, loc
 from . import webui_dialogs as dialogs
 from . import webui_kit as k
 from . import webui_screens as screens
@@ -442,7 +442,7 @@ class UiState:
         self.config.discord_udp = True
         preset = self.scenario_preset(scenario)
         if scenario == "browser" and preset:
-            ok, info = browserpreset.build(self.config.zapret_dir, preset)
+            ok, info = browserpreset.build(self.config.zapret_dir, preset, bool(self.config.browser_voice))
             if ok:
                 preset = browserpreset.NAME
                 if preset not in self.config.presets:
@@ -651,7 +651,7 @@ class UiState:
                 and not (Path(self.config.zapret_dir) / browserpreset.NAME).is_file()):
             base = self.scenario_preset("browser")
             if base:
-                browserpreset.build(self.config.zapret_dir, base)
+                browserpreset.build(self.config.zapret_dir, base, bool(self.config.browser_voice))
         previous = str(self.config.preset or "")
         if previous and previous != preset:
             self.config.previous_preset = previous
@@ -749,6 +749,10 @@ class UiState:
                 except Exception:  # noqa: BLE001,S112 - при выходе не мешаем
                     continue
             self.journal.info("Выход: обход и VPN остановлены")
+        if getattr(self.config, "browser_vpn_mode", browserproxy.MODE_OFF) != browserproxy.MODE_OFF:
+            self.journal.info(browserproxy.disable(self.config.browser_vpn_backup))
+            self.config.browser_vpn_backup = ""
+            self.config.browser_vpn_mode = browserproxy.MODE_OFF
         if self.tray is not None:
             self.tray.stop()
         if self.config.kill_switch and killswitch.active():
@@ -1206,11 +1210,50 @@ class Api:
         return started
 
     # --- настройки
+    def act_browser_vpn(self, current: str, direction: int) -> dict[str, Any]:
+        modes = browserproxy.MODES
+        index = modes.index(current) if current in modes else 0
+        mode = modes[(index + direction) % len(modes)]
+        config = self.state.config
+        port = int(config.incy_port)
+        backup = config.browser_vpn_backup
+        if mode == browserproxy.MODE_OFF:
+            config.browser_vpn_backup = ""
+            new_backup = ""
+            info = browserproxy.disable(backup)
+        else:
+            new_backup, info = browserproxy.apply(mode, self.state.data_dir, port, backup)
+            config.browser_vpn_backup = new_backup
+        config.browser_vpn_mode = mode
+        self.state.save()
+        self.state.journal.info("Браузерный VPN: " + info)
+        return {"render": True}
+
+    def act_browser_list(self) -> dict[str, Any]:
+        path = browserproxy.ensure_list(self.state.data_dir)
+        try:
+            import os
+            os.startfile(str(path))
+        except OSError as error:
+            self.state.journal.warn("Список сайтов: " + str(error))
+        return {}
+
+    def act_browser_probe(self) -> dict[str, Any]:
+        browserprobe.start(self.state.doh_state)
+        self.state.journal.info("Браузер: " + browserprobe.summary())
+        return {"render": True}
+
     def act_cfg_bool(self, key: str) -> dict[str, Any]:
         if not hasattr(self.state.config, key):
             return {"error": "нет настройки " + key}
         setattr(self.state.config, key, not bool(getattr(self.state.config, key)))
         self.state.save()
+        if key == "browser_voice" and self.state.config.scenario.lower() == "browser":
+            base = self.state.scenario_preset("browser")
+            if base:
+                ok, info = browserpreset.build(self.state.config.zapret_dir, base,
+                                               bool(self.state.config.browser_voice))
+                self.state.journal.info("Пресет браузера: " + ("пересобран" if ok else info))
         if key == "kill_switch" and not getattr(self.state.config, key):
             _ok, info = killswitch.disable()
             self.state.journal.info("Kill switch: " + info)
@@ -2293,6 +2336,13 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     telegram = TelegramBridge(config, journal, store.path.parent)
     state = UiState(store, config, journal, engine, scanner, incy, telegram)
     killswitch.cleanup()
+    if getattr(config, "browser_vpn_mode", browserproxy.MODE_OFF) != browserproxy.MODE_OFF:
+        _backup, _info = browserproxy.apply(config.browser_vpn_mode, store.path.parent,
+                                            int(config.incy_port), config.browser_vpn_backup)
+        config.browser_vpn_backup = _backup
+    elif config.browser_vpn_backup:
+        browserproxy.disable(config.browser_vpn_backup)
+        config.browser_vpn_backup = ""
     api = Api(state)
     state.wizard_open = not bool(getattr(config, "wizard_done", False))
     state.apply_hotkeys()

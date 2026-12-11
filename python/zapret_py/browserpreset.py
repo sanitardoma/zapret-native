@@ -7,7 +7,7 @@ from pathlib import Path
 NAME = "browser-only.bat"
 
 
-def build(zapret_dir: str, base_preset: str) -> tuple[bool, str]:
+def build(zapret_dir: str, base_preset: str, voice: bool = False) -> tuple[bool, str]:
     """Собрать browser-only.bat рядом с базовым пресетом; вернуть (успех, сообщение)."""
     folder = Path(zapret_dir or "")
     if not folder.is_dir():
@@ -27,11 +27,14 @@ def build(zapret_dir: str, base_preset: str) -> tuple[bool, str]:
             continue
         # Убираем фильтры базового пресета и ставим браузерные.
         line = re.sub(r"--wf-tcp-out=\S+", "--wf-tcp-out=80,443", line)
-        line = re.sub(r"--wf-udp-out=\S+", "--wf-udp-out=443", line)
+        line = re.sub(r"--wf-udp-out=\S+",
+                      "--wf-udp-out=443,19294-19344,50000-50100" if voice else "--wf-udp-out=443",
+                      line)
         if "--wf-tcp-out=" not in line:
             line = line.replace('winws2.exe"', 'winws2.exe" --wf-tcp-out=80,443')
         if "--wf-udp-out=" not in line:
-            line = line.replace('winws2.exe"', 'winws2.exe" --wf-udp-out=443')
+            udp = "--wf-udp-out=443,19294-19344,50000-50100" if voice else "--wf-udp-out=443"
+            line = line.replace('winws2.exe"', 'winws2.exe" ' + udp)
         lines[index] = line
         patched = True
     if not patched:

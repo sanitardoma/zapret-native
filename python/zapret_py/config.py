@@ -123,6 +123,9 @@ class Config:
     start_bypass: bool = False
     stop_on_exit: bool = True
     kill_switch: bool = False
+    browser_vpn_mode: str = "off"
+    browser_vpn_backup: str = ""
+    browser_voice: bool = False
     watchdog: bool = True
     watchdog_restarts: int = 3
     system_proxy: bool = False
@@ -260,6 +263,9 @@ CSHARP_FIELDS = {
     "StartBypass": "start_bypass",
     "StopOnExit": "stop_on_exit",
     "KillSwitch": "kill_switch",
+    "BrowserVpnMode": "browser_vpn_mode",
+    "BrowserVpnBackup": "browser_vpn_backup",
+    "BrowserVoice": "browser_voice",
     "Watchdog": "watchdog",
     "WatchdogRestarts": "watchdog_restarts",
     "SystemProxy": "system_proxy",
