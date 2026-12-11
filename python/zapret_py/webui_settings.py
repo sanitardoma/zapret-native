@@ -83,7 +83,8 @@ def _bypass_rows(state) -> str:
         return k.col(0, *parts)
     parts.append(k.spacer(10))
     parts.append(k.row_item("Пресет обхода", "Список .bat из папки zapret",
-                            _picker(presets, index, "preset", width=190)))
+                            k.row(8, _picker(presets, index, "preset", width=190),
+                                  k.ghost("Пересканировать", a=k.act("rescan_presets")))))
     parts.append(k.spacer(6))
     parts.append(_switch_row("Блокировать QUIC для браузеров", None, state.config.quic,
                              "set_quic", "quic"))

@@ -548,7 +548,21 @@ class UiState:
                 return name
         return presets[0]
 
+    def refresh_presets(self) -> None:
+        """Пресеты в конфиге не должны расходиться с .bat в папке zapret."""
+        if not self.config.zapret_dir:
+            return
+        scanned = list_presets(self.config.zapret_dir)
+        if not scanned:
+            return
+        if list(self.config.presets) != scanned:
+            self.config.presets = scanned
+            if self.config.preset not in scanned:
+                self.config.preset = scanned[0]
+            self.save()
+
     def apply_scenario(self, scenario: str) -> None:
+        self.refresh_presets()
         self.config.scenario = scenario
         self.config.quic = scenario == "max"
         self.config.discord_udp = True
@@ -830,6 +844,7 @@ class UiState:
             self.tray.notify(text, title)
 
     def on_startup(self) -> None:
+        self.refresh_presets()
         """После открытия окна: свёрнутый старт, обход при старте, версия zapret."""
         if self.config.start_minimized and self.window is not None:
             self.window.hide()
