@@ -96,23 +96,26 @@ class Scanner:
             f"проверок {len(self.config.targets)}"
         )
         try:
-            for index, preset in enumerate(candidates, start=1):
-                if self._cancel.is_set():
-                    self.journal.info("Подбор пресета отменён")
-                    break
-                if progress:
-                    progress(preset, index, len(candidates))
-                result = ScanResult(preset=preset)
-                scores: list[float] = []
-                for run in range(runs):
+            stats_by = {preset: ScanResult(preset=preset) for preset in candidates}
+            scores_by: dict[str, list[float]] = {preset: [] for preset in candidates}
+            failed: set[str] = set()
+            # A/B/A/B: чередуем кандидатов по раундам, чтобы дрейф сети влиял на всех одинаково.
+            for run in range(runs):
+                for index, preset in enumerate(candidates, start=1):
                     if self._cancel.is_set():
                         break
+                    if preset in failed:
+                        continue
+                    if run == 0 and progress:
+                        progress(preset, index, len(candidates))
+                    result = stats_by[preset]
                     started, error = self.engine.start(preset)
                     if started:
                         started_any = True
                     if not started:
                         result.error = error
-                        break
+                        failed.add(preset)
+                        continue
                     try:
                         if self._cancel.wait(WARMUP_SECONDS):
                             break
@@ -141,7 +144,12 @@ class Scanner:
                         ping=result.ping,
                         mbps=result.mbps,
                     )
-                    scores.append(score_of(single))
+                    scores_by[preset].append(score_of(single))
+            if self._cancel.is_set():
+                self.journal.info("Подбор пресета отменён")
+            for preset in candidates:
+                result = stats_by[preset]
+                scores = scores_by[preset]
                 result.runs = len(scores)
                 result.stability = stability_of(scores)
                 result.score = median_score(scores) * (0.75 + 0.25 * result.stability)

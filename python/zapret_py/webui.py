@@ -210,6 +210,9 @@ class UiState:
         self._verify_at = 0.0
         self._verified_current = False
         self._shutdown_done = False
+        self.safe_mode_run = False
+        self._low_health_since = 0.0
+        self._autopilot_at = 0.0
         from .behaviors import Ticker
 
         self.ticker = Ticker(
@@ -300,6 +303,49 @@ class UiState:
             when = datetime.fromtimestamp(stamp) if stamp else datetime.now()
             result.append((float(self.config.last_speed_mbps), when))
         return result
+
+    def autopilot_check(self) -> None:
+        """Если здоровье долго ниже порога — вернуть доверенный пресет этой сети."""
+        if not getattr(self.config, "autopilot", True):
+            return
+        if not self.engine_running or self.scan.running or not self.elevated:
+            self._low_health_since = 0.0
+            return
+        health = self.health()
+        if not health.get("has_data"):
+            return
+        now = time.monotonic()
+        threshold = int(getattr(self.config, "autopilot_threshold", 35))
+        if health["score"] >= threshold:
+            self._low_health_since = 0.0
+            return
+        if not getattr(self, "_low_health_since", 0.0):
+            self._low_health_since = now
+            return
+        minutes = max(1, int(getattr(self.config, "autopilot_minutes", 10)))
+        if now - self._low_health_since < minutes * 60:
+            return
+        cooldown = max(1, int(getattr(self.config, "autopilot_cooldown_minutes", 30)))
+        if now - getattr(self, "_autopilot_at", 0.0) < cooldown * 60:
+            return
+        from .behaviors import network_name
+
+        network = network_name()
+        trusted = getattr(self.config, "best_presets", None) or {}
+        target = str(trusted.get(network, "") or "")
+        if not target or target.lower() == str(self.config.preset).lower():
+            self._low_health_since = 0.0
+            return
+        self.journal.warn(
+            f"Автопилот: здоровье {health['score']} < {threshold} — возвращаю доверенный пресет {target}"
+        )
+        started, error = self.start_preset(target)
+        self._autopilot_at = now
+        self._low_health_since = 0.0
+        if started:
+            self.notify("Автопилот", f"Низкое здоровье — вернул пресет {target}")
+        else:
+            self.journal.warn("Автопилот: " + error)
 
     def check_updates_quietly(self) -> None:
         """Раз в сутки проверить манифест Python-сборки; ошибки — только в журнал."""
@@ -710,6 +756,8 @@ class UiState:
 
     def start_preset(self, preset: str) -> tuple[bool, str]:
         """Запуск пресета с запоминанием предыдущего (Engine.StartPreset)."""
+        if self.safe_mode_run:
+            return False, "безопасный режим: обход отключён (смотрите журнал)"
         if not preset:
             return False, "не выбран пресет"
         if (self.config.scenario.lower() == "browser"
@@ -853,6 +901,10 @@ class UiState:
             self.ticker.tick()
         except Exception as error:  # noqa: BLE001 - тик не должен ронять окно
             self.journal.warn(f"Тик автоматизации: {error}")
+        try:
+            self.autopilot_check()
+        except Exception as error:  # noqa: BLE001 - автопилот не должен ронять окно
+            self.journal.warn(f"Автопилот: {error}")
         if getattr(self.config, "tg_watchdog", False):
             try:
                 self.tg.watchdog_tick()
@@ -2453,6 +2505,15 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
         config.zapret_dir = zapret_dir
     loc.set_lang(config.lang)
     journal = Journal(store.path.parent / "zapret-py.log")
+    from . import updateguard
+
+    update_state = updateguard.recover_on_start()
+    crash_loop = updateguard.record_boot()
+    if update_state == "rolled_back":
+        journal.warn("Обновление откатано: новая версия не запустилась — возвращаю прежнюю")
+        return 0
+    if crash_loop:
+        journal.warn("3 запуска за 5 минут — безопасный режим: обход не запускается")
     if normalized:
         journal.info("Конфиг проверен: значения приведены к допустимым")
     engine = ZapretEngine(config, journal, store.path.parent)
@@ -2460,6 +2521,9 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     incy = Incy(config.incy_exe, config.incy_port)
     telegram = TelegramBridge(config, journal, store.path.parent)
     state = UiState(store, config, journal, engine, scanner, incy, telegram)
+    state.safe_mode_run = crash_loop
+    threading.Thread(target=updateguard.mark_healthy_later,
+                     args=(sys.executable, 60), daemon=True).start()
     killswitch.cleanup()
     threading.Thread(target=state.check_updates_quietly, daemon=True).start()
     if getattr(config, "browser_vpn_mode", browserproxy.MODE_OFF) != browserproxy.MODE_OFF:

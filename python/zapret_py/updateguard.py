@@ -5,6 +5,8 @@ import hashlib
 import json
 import re
 import shutil
+import sys
+import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -82,6 +84,7 @@ def stage_update(url: str, target_exe: str, expected_sha: str = "") -> tuple[boo
     ok, error = download(url, str(staged), expected_sha)
     if not ok:
         return False, error
+    prepare_install(str(target), "")
     script = target.parent / "apply-update.cmd"
     body = (
         "@echo off\r\n"
@@ -146,6 +149,7 @@ def install_from_folder(folder: str, target_exe: str) -> tuple[bool, str]:
         shutil.copyfile(candidates[0], staged)
     except OSError as error:
         return False, str(error)
+    prepare_install(str(target), "")
     script = target.parent / "apply-update.cmd"
     try:
         script.write_text(APPLY_SCRIPT.format(staged=staged, target=target),
@@ -159,3 +163,107 @@ def install_from_folder(folder: str, target_exe: str) -> tuple[bool, str]:
     except OSError as error:
         return False, str(error)
     return True, str(script)
+
+UPDATE_STATE = "update-state.json"
+BOOT_HISTORY = "boot-history.json"
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_json(path: Path, data: dict) -> None:
+    try:
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def prepare_install(target_exe: str, version: str = "") -> None:
+    """Перед заменой exe сохранить текущий как .old и записать маркер обновления."""
+    target = Path(target_exe)
+    old = target.with_name(target.name + ".old")
+    try:
+        if target.exists():
+            shutil.copy2(target, old)
+    except OSError:
+        pass
+    _write_json(target.parent / UPDATE_STATE, {
+        "version": version, "at": time.time(), "boots": 0, "previous": str(old),
+    })
+
+
+def recover_on_start(target_exe: str | None = None, launch: bool = True) -> str:
+    """Проверить маркер обновления: after 3 неудачных старта вернуть старый exe."""
+    target = Path(target_exe or sys.executable)
+    state = target.parent / UPDATE_STATE
+    if not state.exists():
+        return "none"
+    data = _read_json(state)
+    if not data:
+        return "none"
+    data["boots"] = int(data.get("boots", 0)) + 1
+    old = Path(str(data.get("previous", "")))
+    if data["boots"] >= 3 and old.exists():
+        script = target.parent / "rollback-update.cmd"
+        body = (
+            "@echo off\r\n"
+            "ping 127.0.0.1 -n 4 >nul\r\n"
+            f'copy /y "{old}" "{target}" >nul\r\n'
+            f'del "{state}" >nul\r\n'
+            f'start "" "{target}"\r\n'
+            f'del "{old}" >nul\r\n'
+            'del "%~f0"\r\n'
+        )
+        try:
+            script.write_text(body, encoding="cp866", errors="replace")
+        except OSError:
+            return "pending"
+        if launch:
+            try:
+                from .winproc import popen_hidden
+                popen_hidden(["cmd", "/c", str(script)])
+            except OSError:
+                return "pending"
+        return "rolled_back"
+    _write_json(state, data)
+    return "pending"
+
+
+def confirm_update(target_exe: str | None = None) -> None:
+    """Обновление признано удачным: убрать маркер и старый exe."""
+    target = Path(target_exe or sys.executable)
+    for name in (UPDATE_STATE,):
+        try:
+            (target.parent / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+    try:
+        target.with_name(target.name + ".old").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def record_boot(target_exe: str | None = None) -> bool:
+    """Три запуска за 5 минут — вероятный crash-loop."""
+    target = Path(target_exe or sys.executable)
+    path = target.parent / BOOT_HISTORY
+    now = time.time()
+    data = _read_json(path)
+    times = [float(item) for item in data.get("times", []) if now - float(item) < 300]
+    times.append(now)
+    _write_json(path, {"times": times})
+    return len(times) >= 3
+
+
+def mark_healthy_later(target_exe: str | None = None, delay: float = 60.0) -> None:
+    """Через минуту стабильной работы считать запуск удачным."""
+    import time as _time
+
+    _time.sleep(delay)
+    confirm_update(target_exe)
+    target = Path(target_exe or sys.executable)
+    _write_json(target.parent / BOOT_HISTORY, {"times": []})

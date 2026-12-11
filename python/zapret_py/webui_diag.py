@@ -26,6 +26,8 @@ def build_diagnostics(state) -> str:
     add = rows.append
     add(k.card_header("Состояние", "Проверки выполняются офлайн, без интернета", None))
 
+    if getattr(state, "safe_mode_run", False):
+        add(_row(k.AMBER, "Безопасный режим", "обход отключён после серии падений — перезапустите программу"))
     admin = state.elevated
     add(_row(k.GREEN if admin else k.RED, "Права администратора",
              "есть" if admin else "нет — обход не сможет запустить драйвер",

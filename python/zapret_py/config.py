@@ -127,6 +127,10 @@ class Config:
     start_bypass: bool = False
     stop_on_exit: bool = True
     kill_switch: bool = False
+    autopilot: bool = True
+    autopilot_threshold: int = 35
+    autopilot_minutes: int = 10
+    autopilot_cooldown_minutes: int = 30
     browser_vpn_mode: str = "off"
     browser_vpn_backup: str = ""
     browser_voice: bool = False
@@ -389,6 +393,9 @@ def normalize(config: Config) -> bool:
     clamp("check_timeout", 1, 60, 6)
     clamp("scan_runs", 1, 5, 2)
     clamp("watchdog_restarts", 0, 10, 3)
+    clamp("autopilot_threshold", 0, 100, 35)
+    clamp("autopilot_minutes", 1, 1440, 10)
+    clamp("autopilot_cooldown_minutes", 1, 1440, 30)
     clamp("speed_watch_minutes", 1, 1440, 10)
     clamp("window_width", 1000, 4000, 1180)
     clamp("window_height", 660, 3000, 780)

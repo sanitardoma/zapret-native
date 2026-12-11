@@ -1,7 +1,7 @@
 # Запрет — обход блокировок DPI для Windows
 
 [![build](https://github.com/sanitardoma/zapret-native/actions/workflows/build.yml/badge.svg)](../../actions)
-[![version](https://img.shields.io/badge/version-4.0.1-2ea043)](../../releases)
+[![version](https://img.shields.io/badge/version-4.1.0-2ea043)](../../releases)
 [![platform](https://img.shields.io/badge/c%23-WPF-555)](native/)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4)](#требования)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -10,9 +10,9 @@
 (winws2), VPN-клиента INCY и Telegram-моста [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy).
 Две реализации с одинаковым набором функций:
 
-- **[`python/`](python/)** — **основная версия 4.0.1**: web-UI (pywebview) и tkinter-GUI,
+- **[`python/`](python/)** — **основная версия 4.1.0**: web-UI (pywebview) и tkinter-GUI,
   релизы `python-v0.5.x`;
-- **[`native/`](native/)** — C#/WPF-версия 4.0.1 (вторичная, те же функции и тот же номер).
+- **[`native/`](native/)** — C#/WPF-версия 4.1.0 (вторичная, те же функции и тот же номер).
 
 Всё работает локально: без аккаунтов, облака и телеметрии.
 
@@ -104,7 +104,7 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 ## Быстрый старт (Python — основная версия)
 
 1. Скачайте `ZapretPython.exe` из [последнего python-релиза](../../releases)
-   (`v4.0.1`).
+   (`v4.1.0`).
 2. Запустите **от имени администратора** (нужен драйвер WinDivert).
 3. Мастер первого запуска: укажите папку zapret (или «Скачать zapret») → проверьте драйвер →
    «Готово».
@@ -113,7 +113,7 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 5. Для Telegram: **VPN → Telegram → «Скачать tg-ws-proxy» → «Включить мост» →
    «Открыть в Telegram»**.
 
-C#-версия (вторичная) запускается так же: `ZapretNative-4.0.1.zip` → `ZapretNative.exe`
+C#-версия (вторичная) запускается так же: `ZapretNative-4.1.0.zip` → `ZapretNative.exe`
 (UAC → «Да»), шаги мастера те же.
 
 ## Сборка из исходников
@@ -185,7 +185,7 @@ Python-версия: `%LOCALAPPDATA%\ZapretPy\config.json`, журнал ряд�
 запуске). Целостность проверяется по SHA-256:
 
 ```powershell
-Get-FileHash .\ZapretNative-4.0.1.zip -Algorithm SHA256
+Get-FileHash .\ZapretNative-4.1.0.zip -Algorithm SHA256
 # сверьте с dist/SHA256SUMS.txt или полем digest в релизе
 ```
 

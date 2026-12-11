@@ -133,6 +133,8 @@ def _stability_rows(state) -> str:
                k.ghost("Открыть список", a=k.act("browser_list"))),
     _switch_row("Голос Discord в браузерном режиме", None, state.config.browser_voice,
                 "cfg_bool", "browser_voice"),
+    _switch_row("Автопилот здоровья", "Возвращает доверенный пресет, если здоровье долго низкое",
+                state.config.autopilot, "cfg_bool", "autopilot"),
     _switch_row("Следить за winws2 и перезапускать", None, state.config.watchdog,
                     "cfg_bool", "watchdog"),
         k.row_item("Таймаут проверки", "Сколько ждать ответа в одной попытке",

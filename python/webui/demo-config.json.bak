@@ -97,7 +97,7 @@
   "speed_history": [],
   "scan_history": [
     {
-      "at": 1796980074.1195083,
+      "at": 1796984425.814377,
       "preset": "general.bat",
       "ok": 12,
       "total": 12,
@@ -129,6 +129,10 @@
   "start_bypass": false,
   "stop_on_exit": true,
   "kill_switch": false,
+  "autopilot": true,
+  "autopilot_threshold": 35,
+  "autopilot_minutes": 10,
+  "autopilot_cooldown_minutes": 30,
   "browser_vpn_mode": "off",
   "browser_vpn_backup": "",
   "browser_voice": false,
