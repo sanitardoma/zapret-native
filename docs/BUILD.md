@@ -49,9 +49,8 @@ GitHub Actions (`.github/workflows/build.yml`) собирает проект и 
 ## Версия
 
 - Python (основная): `python\zapret_py\__init__.py` (`__version__`), `python\pyproject.toml`,
-  тег `python-v0.5.17`.
+  тег `v4.0.0`.
 - C# (вторичная): `native\src\Engine.cs` (`App.Version`) и `native\src\AssemblyInfo.cs`,
-  текущая 3.13.9.
+  текущая 4.0.0.
 
-При релизе обновляйте обе версии и `CHANGELOG.md`; теги нумеруются раздельно
-(`python-v0.5.x` и C#-релизы).
+При релизе обновляйте обе версии и `CHANGELOG.md`; у обеих реализаций один номер и один релиз `v4.0.0`.

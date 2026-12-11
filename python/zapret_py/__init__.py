@@ -1,4 +1,4 @@
 """ZapretPy — Python-порт «Запрета»: обход DPI на zapret для Windows."""
 
-__version__ = "0.5.17"
+__version__ = "4.0.0"
 __all__ = ["__version__"]
