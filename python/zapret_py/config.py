@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest-python.json"
+
 DEFAULT_TARGETS = [
     {"name": "YouTube", "url": "https://www.youtube.com/generate_204", "kind": "http"},
     {"name": "Discord", "url": "https://discord.com/api/v9/gateway", "kind": "http"},
@@ -218,9 +220,13 @@ class ConfigStore:
         known = {field_name for field_name in Config.__dataclass_fields__}
         filtered = {key: value for key, value in data.items() if key in known}
         try:
-            return Config(**filtered)
+            config = Config(**filtered)
         except (TypeError, ValueError):
             return Config()
+        # Старые конфиги хранят пустой URL: подставляем манифест Python-сборки.
+        if not config.update_manifest_url:
+            config.update_manifest_url = UPDATE_MANIFEST_URL
+        return config
 
     def save(self, config: Config) -> None:
         with self._lock:

@@ -97,7 +97,7 @@
   "speed_history": [],
   "scan_history": [
     {
-      "at": 1796979832.759173,
+      "at": 1796980074.1195083,
       "preset": "general.bat",
       "ok": 12,
       "total": 12,
@@ -160,7 +160,9 @@
   "anti_cheat_pause": false,
   "anti_cheat_list": "",
   "autostart_boot": false,
-  "update_manifest_url": "",
+  "update_manifest_url": "https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest-python.json",
+  "update_checked_at": 0.0,
+  "check_app_updates": true,
   "incy_exe": "",
   "incy_port": 10808,
   "quic_discord": false,
