@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Authentication;
 using System.Text;
 using System.Threading.Tasks;
@@ -67,6 +68,7 @@ namespace ZapretNative
                 {
                     rows.Add(Tls("TLS 1.2", SslProtocols.Tls12));
                     rows.Add(Tls("TLS 1.3", SslProtocols.Tls13));
+                    rows.Add(Http2());
                     string doh = NetworkInfo.DohStateFresh();
                     bool dohOn = doh.IndexOf("включ", StringComparison.OrdinalIgnoreCase) >= 0;
                     rows.Add(new Row { Title = "DoH", Ok = dohOn, Detail = dohOn ? "включён" : "выключен" });
@@ -89,6 +91,76 @@ namespace ZapretNative
                 }
                 if (done != null) done(rows);
             }, TaskCreationOptions.LongRunning);
+        }
+
+        [DllImport("winhttp.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr WinHttpOpen(string agent, int accessType, string proxyName, string proxyBypass, int flags);
+
+        [DllImport("winhttp.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr WinHttpConnect(IntPtr session, string server, ushort port, int reserved);
+
+        [DllImport("winhttp.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr WinHttpOpenRequest(IntPtr connect, string verb, string path, string version, string referrer, IntPtr acceptTypes, int flags);
+
+        [DllImport("winhttp.dll", SetLastError = true)]
+        private static extern bool WinHttpSendRequest(IntPtr request, IntPtr headers, int headersLength, IntPtr body, int bodyLength, int totalLength, IntPtr context);
+
+        [DllImport("winhttp.dll", SetLastError = true)]
+        private static extern bool WinHttpReceiveResponse(IntPtr request, IntPtr reserved);
+
+        [DllImport("winhttp.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool WinHttpQueryHeaders(IntPtr request, int infoLevel, string name, System.Text.StringBuilder buffer, ref int bufferLength, ref int index);
+
+        [DllImport("winhttp.dll", SetLastError = true)]
+        private static extern bool WinHttpSetTimeouts(IntPtr session, int resolveTimeout, int connectTimeout, int sendTimeout, int receiveTimeout);
+
+        [DllImport("winhttp.dll", SetLastError = true)]
+        private static extern bool WinHttpCloseHandle(IntPtr handle);
+
+        /// <summary>Проверка HTTP/2 через WinHTTP: тот же путь, что у браузера (системный прокси/PAC).</summary>
+        private static Row Http2()
+        {
+            IntPtr session = IntPtr.Zero;
+            IntPtr connect = IntPtr.Zero;
+            IntPtr request = IntPtr.Zero;
+            try
+            {
+                session = WinHttpOpen("ZapretNative/" + App.Version, 0, null, null, 0);
+                if (session == IntPtr.Zero) return new Row { Title = "HTTP/2", Ok = false, Detail = "WinHTTP недоступен" };
+                WinHttpSetTimeouts(session, 4000, 4000, 4000, 4000);
+                connect = WinHttpConnect(session, "www.google.com", 443, 0);
+                if (connect == IntPtr.Zero) return new Row { Title = "HTTP/2", Ok = false, Detail = "нет соединения" };
+                request = WinHttpOpenRequest(connect, "GET", "/", null, null, IntPtr.Zero, 0x00800000);
+                if (request == IntPtr.Zero) return new Row { Title = "HTTP/2", Ok = false, Detail = "запрос не создан" };
+                if (!WinHttpSendRequest(request, IntPtr.Zero, 0, IntPtr.Zero, 0, 0, IntPtr.Zero))
+                {
+                    return new Row { Title = "HTTP/2", Ok = false, Detail = "нет ответа" };
+                }
+                if (!WinHttpReceiveResponse(request, IntPtr.Zero))
+                {
+                    return new Row { Title = "HTTP/2", Ok = false, Detail = "ответ не получен" };
+                }
+                int length = 64;
+                int index = 0;
+                var buffer = new System.Text.StringBuilder(length);
+                if (!WinHttpQueryHeaders(request, 18, null, buffer, ref length, ref index))
+                {
+                    return new Row { Title = "HTTP/2", Ok = false, Detail = "версия неизвестна" };
+                }
+                string version = buffer.ToString().Trim();
+                bool ok = version.IndexOf("2.0", StringComparison.Ordinal) >= 0;
+                return new Row { Title = "HTTP/2", Ok = ok, Detail = ok ? "ок" : version.Replace("HTTP/", "") };
+            }
+            catch (Exception ex)
+            {
+                return new Row { Title = "HTTP/2", Ok = false, Detail = ex.Message };
+            }
+            finally
+            {
+                if (request != IntPtr.Zero) WinHttpCloseHandle(request);
+                if (connect != IntPtr.Zero) WinHttpCloseHandle(connect);
+                if (session != IntPtr.Zero) WinHttpCloseHandle(session);
+            }
         }
 
         private static Row Tls(string title, SslProtocols protocol)

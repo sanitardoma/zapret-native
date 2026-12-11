@@ -651,7 +651,7 @@ namespace ZapretNative
     /// <summary>Общее состояние приложения: настройки, журнал, движки.</summary>
     public sealed class App
     {
-        public const string Version = "3.13.7";
+        public const string Version = "3.13.8";
 
         /// <summary>Счётчик перезапусков обхода за сеанс (для истории здоровья).</summary>
         public int Restarts
