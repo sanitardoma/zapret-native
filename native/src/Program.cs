@@ -654,6 +654,18 @@ namespace ZapretNative
             check("Обновление: та же версия", !AppUpdater.IsNewer(new UpdateManifest { Version = App.Version, Url = "x" }));
             try { File.Delete(hashFile); } catch { }
             check("Тег релиза: v1.12.0", ZapretUpdater.SafeTag("v1.12.0") == "1.12.0");
+            var browserDir = Path.Combine(Path.GetTempPath(), "zapret-browser-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(browserDir);
+            File.WriteAllText(Path.Combine(browserDir, "base.bat"),
+                "start \"zapret\" /min \"%BIN%winws2.exe\" --wf-tcp-out=1,2 --wf-udp-out=3 ^\r\n--lua-init=@\"x\"\r\n");
+            string browserError;
+            bool browserBuilt = BrowserPreset.Build(browserDir, "base.bat", out browserError);
+            check("Браузерный пресет создаётся", browserBuilt);
+            var browserText = browserBuilt ? File.ReadAllText(Path.Combine(browserDir, BrowserPreset.Name)) : "";
+            check("Браузерный пресет: TCP 80,443", browserText.IndexOf("--wf-tcp-out=80,443", StringComparison.Ordinal) >= 0);
+            check("Браузерный пресет: UDP 443", browserText.IndexOf("--wf-udp-out=443", StringComparison.Ordinal) >= 0);
+            check("Браузерный пресет: старые фильтры убраны", browserText.IndexOf("=1,2", StringComparison.Ordinal) < 0);
+            try { Directory.Delete(browserDir, true); } catch { }
             var failedChecks = new System.Collections.Generic.List<CheckResult>();
             failedChecks.Add(new CheckResult { Name = "YouTube", Ok = false, Cause = "RST", Ms = 0 });
             failedChecks.Add(new CheckResult { Name = "Discord", Ok = false, Cause = "UDP", Ms = 0 });

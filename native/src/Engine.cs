@@ -651,7 +651,7 @@ namespace ZapretNative
     /// <summary>Общее состояние приложения: настройки, журнал, движки.</summary>
     public sealed class App
     {
-        public const string Version = "3.13.5";
+        public const string Version = "3.13.6";
 
         public readonly AppConfig Cfg;
         public readonly ConfigStore Store;
@@ -961,6 +961,17 @@ namespace ZapretNative
             {
                 Log.Error("Не выбран пресет обхода");
                 return;
+            }
+            // Файл браузерного пресета мог исчезнуть после обновления zapret — пересобираем.
+            if (string.Equals(Cfg.Scenario, "browser", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(preset, BrowserPreset.Name, StringComparison.OrdinalIgnoreCase) &&
+                !System.IO.File.Exists(System.IO.Path.Combine(Zapret.Dir, BrowserPreset.Name)))
+            {
+                string buildError;
+                if (!BrowserPreset.Build(Zapret.Dir, Zapret.PresetForScenario("auto"), out buildError))
+                {
+                    Log.Warn("Пресет браузера: " + buildError);
+                }
             }
             string error;
             if (!Zapret.Start(preset, out error))
@@ -2120,6 +2131,21 @@ namespace ZapretNative
                 Cfg.DiscordUdp = true;
             }
             var preset = Zapret.PresetForScenario(scenario);
+            if (scenario == "browser")
+            {
+                // «Только браузер»: собираем пресет с фильтрами TCP 80/443 и UDP 443.
+                string buildError;
+                if (BrowserPreset.Build(Zapret.Dir, preset, out buildError))
+                {
+                    preset = BrowserPreset.Name;
+                    if (!Cfg.Presets.Contains(BrowserPreset.Name)) Cfg.Presets.Add(BrowserPreset.Name);
+                    Log.Info("Пресет браузера: " + BrowserPreset.Name + " (TCP 80,443 · UDP 443)");
+                }
+                else
+                {
+                    Log.Warn("Не удалось собрать пресет для браузера: " + buildError + " — остаётся " + preset);
+                }
+            }
             if (!string.IsNullOrEmpty(preset))
             {
                 Cfg.Preset = preset;

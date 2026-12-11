@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, killswitch, loc
+from . import __version__, browserpreset, killswitch, loc
 from . import webui_dialogs as dialogs
 from . import webui_kit as k
 from . import webui_screens as screens
@@ -441,6 +441,15 @@ class UiState:
         self.config.quic = scenario == "max"
         self.config.discord_udp = True
         preset = self.scenario_preset(scenario)
+        if scenario == "browser" and preset:
+            ok, info = browserpreset.build(self.config.zapret_dir, preset)
+            if ok:
+                preset = browserpreset.NAME
+                if preset not in self.config.presets:
+                    self.config.presets.append(preset)
+                self.journal.info("Пресет браузера: browser-only.bat (TCP 80,443 · UDP 443)")
+            else:
+                self.journal.warn("Не удалось собрать пресет для браузера: " + info)
         if preset:
             self.config.preset = preset
             if self.engine_running and self.elevated:
@@ -637,6 +646,12 @@ class UiState:
         """Запуск пресета с запоминанием предыдущего (Engine.StartPreset)."""
         if not preset:
             return False, "не выбран пресет"
+        if (self.config.scenario.lower() == "browser"
+                and preset.lower() == browserpreset.NAME
+                and not (Path(self.config.zapret_dir) / browserpreset.NAME).is_file()):
+            base = self.scenario_preset("browser")
+            if base:
+                browserpreset.build(self.config.zapret_dir, base)
         previous = str(self.config.preset or "")
         if previous and previous != preset:
             self.config.previous_preset = previous
