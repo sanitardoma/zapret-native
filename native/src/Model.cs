@@ -106,6 +106,11 @@ namespace ZapretNative
         public DateTime LastScanAt { get; set; }
         public bool StopOnExit { get; set; }
         public bool KillSwitch { get; set; }
+        public string BrowserVpnMode { get; set; }
+        public string BrowserVpnBackup { get; set; }
+        public bool BrowserVoice { get; set; }
+        public System.Collections.Generic.List<HealthDay> HealthDays { get; set; }
+        public System.Collections.Generic.Dictionary<string, string> BestPresets { get; set; }
         public bool Watchdog { get; set; }
         public int WatchdogRestarts { get; set; }
         public int CheckTimeoutSeconds { get; set; }
@@ -239,6 +244,11 @@ namespace ZapretNative
             Profiles = new Dictionary<string, bool>();
             Servers = new List<ServerDef>();
             Scenario = "auto";
+            BrowserVpnMode = BrowserProxy.ModeOff;
+            BrowserVpnBackup = "";
+            BrowserVoice = false;
+            HealthDays = new System.Collections.Generic.List<HealthDay>();
+            BestPresets = new System.Collections.Generic.Dictionary<string, string>();
             WindowWidth = 1180;
             WindowHeight = 780;
         }

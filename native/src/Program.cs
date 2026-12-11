@@ -147,6 +147,17 @@ namespace ZapretNative
             };
 
             var state = new App(store, elevated, safeMode);
+            if (!isSelfTest && ConfigStore.Normalize(state.Cfg))
+            {
+                state.SaveNow();
+                state.Log.Info("Конфиг проверен: значения приведены к допустимым");
+            }
+            if (!isSelfTest)
+            {
+                string browserInfo;
+                if (BrowserProxy.IsOn(state)) BrowserProxy.Apply(state, out browserInfo);
+                else if (!string.IsNullOrEmpty(state.Cfg.BrowserVpnBackup)) BrowserProxy.Restore(state, out browserInfo);
+            }
             if (!isSelfTest) KillSwitch.Cleanup();
             Theme.Set(!string.Equals(state.Cfg.Theme, "light", StringComparison.OrdinalIgnoreCase));
             var window = new MainWindow(state);
@@ -659,13 +670,33 @@ namespace ZapretNative
             File.WriteAllText(Path.Combine(browserDir, "base.bat"),
                 "start \"zapret\" /min \"%BIN%winws2.exe\" --wf-tcp-out=1,2 --wf-udp-out=3 ^\r\n--lua-init=@\"x\"\r\n");
             string browserError;
-            bool browserBuilt = BrowserPreset.Build(browserDir, "base.bat", out browserError);
+            bool browserBuilt = BrowserPreset.Build(browserDir, "base.bat", false, out browserError);
             check("Браузерный пресет создаётся", browserBuilt);
             var browserText = browserBuilt ? File.ReadAllText(Path.Combine(browserDir, BrowserPreset.Name)) : "";
             check("Браузерный пресет: TCP 80,443", browserText.IndexOf("--wf-tcp-out=80,443", StringComparison.Ordinal) >= 0);
             check("Браузерный пресет: UDP 443", browserText.IndexOf("--wf-udp-out=443", StringComparison.Ordinal) >= 0);
             check("Браузерный пресет: старые фильтры убраны", browserText.IndexOf("=1,2", StringComparison.Ordinal) < 0);
             try { Directory.Delete(browserDir, true); } catch { }
+            var badCfg = new AppConfig();
+            badCfg.CheckTimeoutSeconds = -5;
+            badCfg.IncyPort = 70000;
+            badCfg.Theme = "neon";
+            badCfg.Scenario = "hack";
+            badCfg.Preset = "../evil.bat";
+            badCfg.WindowWidth = 10;
+            check("Конфиг нормализуется", ConfigStore.Normalize(badCfg));
+            check("Таймаут в диапазоне", badCfg.CheckTimeoutSeconds == 1);
+            check("Порт в диапазоне", badCfg.IncyPort == 10808 || badCfg.IncyPort == 65535);
+            check("Тема по умолчанию", badCfg.Theme == "dark");
+            check("Сценарий по умолчанию", badCfg.Scenario == "auto");
+            check("Пресет без пути", badCfg.Preset == "");
+            check("Ширина окна в диапазоне", badCfg.WindowWidth >= 1000);
+            check("PAC: домены", BrowserProxy.BuildPac(new string[] { "youtube.com" }, false, 10808)
+                .IndexOf("dnsDomainIs(host, \".\" + list[i])", StringComparison.Ordinal) >= 0);
+            check("Отчёт: секреты скрыты", SupportBundle.RedactConfig(
+                "{\"TgPassword\":\"p\",\"ProxyBackup\":\"b\",\"Preset\":\"general.bat\"}").IndexOf("***", StringComparison.Ordinal) >= 0);
+            check("PAC: режим всего браузера", BrowserProxy.BuildPac(new string[0], true, 10808)
+                .IndexOf("return proxy;", StringComparison.Ordinal) >= 0);
             var failedChecks = new System.Collections.Generic.List<CheckResult>();
             failedChecks.Add(new CheckResult { Name = "YouTube", Ok = false, Cause = "RST", Ms = 0 });
             failedChecks.Add(new CheckResult { Name = "Discord", Ok = false, Cause = "UDP", Ms = 0 });

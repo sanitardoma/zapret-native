@@ -304,6 +304,7 @@ namespace ZapretNative
                 Width = 42,
                 Height = 24,
                 CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(0),
                 Background = state ? Theme.P.Green : Theme.P.Track
             };
             var knob = new Border
@@ -320,12 +321,28 @@ namespace ZapretNative
             var grid = new Grid { Width = 42, Height = 24, Cursor = Cursors.Hand };
             grid.Children.Add(track);
             grid.Children.Add(knob);
-            grid.MouseLeftButtonUp += delegate
+            Action toggle = delegate
             {
                 state = !state;
                 track.Background = state ? Theme.P.Green : Theme.P.Track;
                 ((TranslateTransform)knob.RenderTransform).X = state ? 18 : 0;
                 if (changed != null) changed(state);
+            };
+            grid.MouseLeftButtonUp += delegate { toggle(); };
+            // Клавиатура: Tab до тумблера, Space/Enter переключают.
+            grid.Focusable = true;
+            KeyboardNavigation.SetIsTabStop(grid, true);
+            grid.GotKeyboardFocus += delegate
+            {
+                track.BorderThickness = new Thickness(2);
+                track.BorderBrush = Theme.P.Green;
+            };
+            grid.LostKeyboardFocus += delegate { track.BorderThickness = new Thickness(0); };
+            grid.KeyDown += delegate (object sender, KeyEventArgs e)
+            {
+                if (e.Key != Key.Space && e.Key != Key.Enter) return;
+                e.Handled = true;
+                toggle();
             };
             return grid;
         }

@@ -78,6 +78,11 @@ namespace ZapretNative
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _timer.Tick += delegate { OnTick(); };
             _timer.Start();
+            Microsoft.Win32.SystemEvents.PowerModeChanged += delegate (object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+            {
+                if (e.Mode == Microsoft.Win32.PowerModes.Resume) _app.OnPowerResume();
+            };
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += delegate { _app.OnNetworkChanged(); };
             // Ctrl+K — командная палитра.
             PreviewKeyDown += delegate (object sender, KeyEventArgs e)
             {
@@ -282,6 +287,7 @@ namespace ZapretNative
                 if (_key != key) item.Background = Brushes.Transparent;
             };
             item.MouseLeftButtonUp += delegate { Navigate(key); };
+            Ui.MakeKeyboardButton(item, delegate { Navigate(key); });
             _navItems[key] = item;
             _navLabels[key] = label;
             _navIcons[key] = icon;
@@ -735,6 +741,7 @@ namespace ZapretNative
         {
             // Пересборка экрана не должна сбрасывать прокрутку: после тумблера в настройках
             // страница остаётся на том же месте.
+            var focusedBox = Keyboard.FocusedElement as TextBox;
             double offset = 0;
             var oldScroll = _content == null ? null : _content.Content as ScrollViewer;
             if (oldScroll != null) offset = oldScroll.VerticalOffset;
@@ -747,6 +754,32 @@ namespace ZapretNative
                 var newScroll = _content.Content as ScrollViewer;
                 if (newScroll != null) newScroll.ScrollToVerticalOffset(offset);
             }
+            if (focusedBox != null)
+            {
+                var box = FindFirstTextBox(_content);
+                if (box != null)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        box.Focus();
+                        box.CaretIndex = box.Text != null ? box.Text.Length : 0;
+                    }));
+                }
+            }
+        }
+
+        private static TextBox FindFirstTextBox(DependencyObject node)
+        {
+            if (node == null) return null;
+            var box = node as TextBox;
+            if (box != null) return box;
+            int count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < count; i++)
+            {
+                var found = FindFirstTextBox(System.Windows.Media.VisualTreeHelper.GetChild(node, i));
+                if (found != null) return found;
+            }
+            return null;
         }
 
         private IScreen CreateScreen(string key)

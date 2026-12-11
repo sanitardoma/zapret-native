@@ -43,6 +43,10 @@ namespace ZapretNative
             { "Выход", "Quit" },
             { "Браузер", "Browser" },
             { "Скачать zapret", "Download zapret" },
+            { "Браузерный VPN (PAC)", "Browser VPN (PAC)" },
+            { "Открыть список сайтов", "Open site list" },
+            { "Собрать отчёт", "Support report" },
+            { "Починить", "Repair" },
             { "Kill switch: блокировать трафик, если обход упал", "Kill switch: block traffic if bypass fails" },
             { "Снять блокировку", "Remove block" },
             // заголовки экранов

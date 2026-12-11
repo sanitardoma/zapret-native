@@ -74,6 +74,30 @@ namespace ZapretNative
         }
 
         /// <summary>Вернуть настройки из снимка Snapshot().</summary>
+        /// <summary>Включить PAC-файл (браузерный VPN): ручной прокси не трогаем, режим — автонастройка.</summary>
+        public static void ApplyPac(string pacUrl, out string error)
+        {
+            error = "";
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(KeyPath, true))
+                {
+                    if (key == null)
+                    {
+                        error = "Раздел реестра прокси недоступен";
+                        return;
+                    }
+                    key.SetValue("AutoConfigURL", pacUrl, RegistryValueKind.String);
+                    key.SetValue("ProxyEnable", 0, RegistryValueKind.DWord);
+                    Refresh();
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+            }
+        }
+
         public static bool Restore(string snapshot, out string error)
         {
             error = "";

@@ -651,7 +651,13 @@ namespace ZapretNative
     /// <summary>Общее состояние приложения: настройки, журнал, движки.</summary>
     public sealed class App
     {
-        public const string Version = "3.13.6";
+        public const string Version = "3.13.7";
+
+        /// <summary>Счётчик перезапусков обхода за сеанс (для истории здоровья).</summary>
+        public int Restarts
+        {
+            get { return _restarts; }
+        }
 
         public readonly AppConfig Cfg;
         public readonly ConfigStore Store;
@@ -689,6 +695,8 @@ namespace ZapretNative
         private DateTime _lastSaveAt = DateTime.MinValue;
         private bool _savePending;
         private System.Threading.Timer _saveTimer;
+        private DateTime _healthAt = DateTime.MinValue;
+        private DateTime _resumeAt = DateTime.MinValue;
         public readonly LanProxy Lan;
 
         public App(ConfigStore store, bool elevated, bool safeMode)
@@ -824,6 +832,49 @@ namespace ZapretNative
         public void RestartDiscord()
         {
             Task.Factory.StartNew(delegate { DiscordClient.Restart(Log); }, TaskScheduler.Default);
+        }
+
+        /// <summary>Снять снимок здоровья за сутки (не чаще раза в 10 минут).</summary>
+        private void RecordHealth()
+        {
+            if ((DateTime.Now - _healthAt).TotalMinutes < 10) return;
+            _healthAt = DateTime.Now;
+            HealthHistory.Record(this);
+        }
+
+        /// <summary>Система проснулась: обновить сеть, DoH и при необходимости поднять обход.</summary>
+        public void OnPowerResume()
+        {
+            if ((DateTime.Now - _resumeAt).TotalSeconds < 3) return;
+            _resumeAt = DateTime.Now;
+            Log.Info("Система проснулась: обновляю сеть и обход");
+            _lastNetworkAt = DateTime.MinValue;
+            _zapretCheckAt = DateTime.MinValue;
+            NetworkInfo.Prime();
+            NetworkInfo.PrimeDoh();
+            string preset = string.IsNullOrEmpty(Cfg.Preset) ? Zapret.PresetForScenario(Cfg.Scenario) : Cfg.Preset;
+            if (Cfg.StartBypass && Elevated && !Zapret.Running && !string.IsNullOrEmpty(preset))
+            {
+                StartPresetAsync(preset);
+            }
+            if (Cfg.SystemProxy && Incy.Running)
+            {
+                string error;
+                SystemProxy.ApplyProxy(true, "127.0.0.1", Cfg.IncyPort, out error);
+            }
+            if (BrowserProxy.IsOn(this))
+            {
+                string info;
+                BrowserProxy.Apply(this, out info);
+            }
+            SaveNow();
+        }
+
+        /// <summary>Сменилась сеть: сбросить кэш имени и опросить заново.</summary>
+        public void OnNetworkChanged()
+        {
+            _lastNetworkAt = DateTime.MinValue;
+            NetworkInfo.Prime();
         }
 
         /// <summary>Сохранить настройки: быстрые подряд изменения склеиваются в одну запись.</summary>
@@ -968,7 +1019,7 @@ namespace ZapretNative
                 !System.IO.File.Exists(System.IO.Path.Combine(Zapret.Dir, BrowserPreset.Name)))
             {
                 string buildError;
-                if (!BrowserPreset.Build(Zapret.Dir, Zapret.PresetForScenario("auto"), out buildError))
+                if (!BrowserPreset.Build(Zapret.Dir, Zapret.PresetForScenario("auto"), Cfg.BrowserVoice, out buildError))
                 {
                     Log.Warn("Пресет браузера: " + buildError);
                 }
@@ -1094,6 +1145,7 @@ namespace ZapretNative
             catch (Exception ex) { Log.Warn("Сторож Telegram: " + ex.Message); }
             try { ApplyHourPreset(); }
             catch (Exception ex) { Log.Warn("Пресет по времени: " + ex.Message); }
+            RecordHealth();
             if (!Cfg.Watchdog || !Elevated) return;
             if (_starting || Scanner.Running) return;
             if (Zapret.Running)
@@ -1973,6 +2025,8 @@ namespace ZapretNative
                         }
                     }
                 }
+                string browserInfo;
+                BrowserProxy.Restore(this, out browserInfo);
                 SaveNow();
             }
             catch (Exception ex)
@@ -2076,6 +2130,7 @@ namespace ZapretNative
                 {
                     Cfg.LastStability = chosen.Stability;
                     Cfg.ScanHistory.Insert(0, new ScanHistoryEntry { At = DateTime.Now, Preset = chosen.Preset, Ok = chosen.Ok, Total = chosen.Total, Ping = chosen.Ping, Mbps = chosen.Mbps, Stability = chosen.Stability });
+                try { Cfg.BestPresets[NetworkInfo.Name()] = chosen.Preset; } catch { }
                     while (Cfg.ScanHistory.Count > 10) Cfg.ScanHistory.RemoveAt(Cfg.ScanHistory.Count - 1);
                     Save();
                 }
@@ -2135,7 +2190,7 @@ namespace ZapretNative
             {
                 // «Только браузер»: собираем пресет с фильтрами TCP 80/443 и UDP 443.
                 string buildError;
-                if (BrowserPreset.Build(Zapret.Dir, preset, out buildError))
+                if (BrowserPreset.Build(Zapret.Dir, preset, Cfg.BrowserVoice, out buildError))
                 {
                     preset = BrowserPreset.Name;
                     if (!Cfg.Presets.Contains(BrowserPreset.Name)) Cfg.Presets.Add(BrowserPreset.Name);

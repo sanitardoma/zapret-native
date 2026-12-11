@@ -337,8 +337,42 @@ namespace ZapretNative
             });
             row.Children.Add(text);
             stack.Children.Add(row);
+            if (hasData)
+            {
+                var details = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+                details.Children.Add(DetailRow(ok >= total ? Theme.P.Green : Theme.P.Amber, "Цели",
+                    ok + " из " + total));
+                details.Children.Add(DetailRow(speed > 0 ? Theme.P.Green : Theme.P.TextMute, "Скорость",
+                    speed > 0 ? speed.ToString("0.0") + " Мбит/с" : "не замерялась"));
+                details.Children.Add(DetailRow(ping > 0 ? (ping < 120 ? Theme.P.Green : Theme.P.Amber) : Theme.P.TextMute,
+                    "Пинг", ping > 0 ? ping + " мс" : "нет данных"));
+                details.Children.Add(DetailRow(stability >= 0.8 ? Theme.P.Green : Theme.P.Amber, "Стабильность",
+                    (stability * 100).ToString("0") + "%"));
+                details.Children.Add(DetailRow(Theme.P.TextMute, "По дням", HealthHistory.Summary(_app)));
+                stack.Children.Add(details);
+            }
             stack.Children.Add(Ui.Small("Считается по последним проверкам, замеру скорости и стабильности пресета — без обращения к сети."));
             return stack;
+        }
+
+        private static UIElement DetailRow(Brush color, string title, string value)
+        {
+            var grid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var dot = Ui.Dot(color, 8);
+            dot.Margin = new Thickness(0, 0, 8, 0);
+            dot.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(dot, 0);
+            grid.Children.Add(dot);
+            var label = new TextBlock { Text = title, FontSize = 11.5, Foreground = Theme.P.TextDim, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(label, 1);
+            grid.Children.Add(label);
+            var number = new TextBlock { Text = value, FontSize = 11.5, Foreground = Theme.P.Text, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(number, 2);
+            grid.Children.Add(number);
+            return grid;
         }
 
         private UIElement BuildDiagram()
@@ -550,6 +584,11 @@ namespace ZapretNative
                 _app.ApplyScenario(key);
                 _window.RefreshAll();
             };
+            Ui.MakeKeyboardButton(row, delegate
+            {
+                _app.ApplyScenario(key);
+                _window.RefreshAll();
+            });
             return row;
         }
 
@@ -1181,6 +1220,50 @@ namespace ZapretNative
                 ? Theme.P.Amber : Theme.P.TextMute, "IPv6-утечка", ipv6Verdict, null, null));
             stack.Children.Add(Block(1));
 
+            string autostartTarget = ConfigStore.AutostartTarget();
+            bool autostartStale = !string.IsNullOrEmpty(autostartTarget)
+                && !File.Exists(autostartTarget.Trim('"', ' '));
+            if (!string.IsNullOrEmpty(autostartTarget))
+            {
+                stack.Children.Add(Row(autostartStale ? Theme.P.Amber : Theme.P.TextMute, "Автозапуск",
+                    autostartTarget, autostartStale ? "Починить" : null,
+                    autostartStale ? (Action)delegate
+                    {
+                        string repairInfo;
+                        ConfigStore.RepairAutostart(Process.GetCurrentProcess().MainModule.FileName, out repairInfo);
+                        _app.Log.Info("Автозапуск: " + repairInfo);
+                        _window.Rebuild();
+                    } : null));
+                stack.Children.Add(Block(1));
+            }
+
+            string network = NetworkInfo.Name();
+            string best = "";
+            bool hasBest = network.Length > 0 && _app.Cfg.BestPresets != null
+                && _app.Cfg.BestPresets.TryGetValue(network, out best) && !string.IsNullOrEmpty(best);
+            if (hasBest)
+            {
+                stack.Children.Add(Row(Theme.P.Green, "Лучший пресет для сети «" + network + "»", best,
+                    "Применить", delegate
+                    {
+                        _app.StartPresetAsync(best);
+                        _app.Log.Info("Сеть «" + network + "»: применяю лучший пресет " + best);
+                        _window.Rebuild();
+                    }));
+                stack.Children.Add(Block(1));
+            }
+
+            stack.Children.Add(Row(BrowserProbe.Ok() ? Theme.P.Green : Theme.P.Amber, "Проверка браузера",
+                BrowserProbe.Summary(), "Проверить браузер", delegate
+                {
+                    BrowserProbe.Start(delegate (System.Collections.Generic.List<BrowserProbe.Row> rows)
+                    {
+                        _app.Log.Info("Браузер: " + BrowserProbe.Summary());
+                        _window.Rebuild();
+                    });
+                }));
+            stack.Children.Add(Block(1));
+
             int foreign = _app.Zapret.ForeignCount();
             stack.Children.Add(Row(foreign > 0 ? Theme.P.Amber : Theme.P.TextMute, "Чужие winws",
                 foreign > 0 ? foreign + " шт. вне папки zapret — не трогаем" : "не найдены", null, null));
@@ -1491,16 +1574,74 @@ namespace ZapretNative
         public UIElement Build()
         {
             var col = new StackPanel();
-            col.Children.Add(Section("Соединение", "Какой путь использовать по умолчанию", ModeRows()));
-            col.Children.Add(Section("Обход DPI", "Папка zapret и пресет", BypassRows()));
-            col.Children.Add(Section("Стабильность", "Поведение при сбоях и завершении", StabilityRows()));
-            col.Children.Add(Section("Сеть и автоматизация", "TLS, QUIC, скорость, расписание, телефон", AutomationRows()));
-            col.Children.Add(Section("Безопасность и защита", "Откат, античит, пароль прокси, клавиши, домены", SecurityRows()));
-            col.Children.Add(Section("Интерфейс", "Тема и поведение окна", InterfaceRows()));
-            col.Children.Add(Section("Автозапуск", "Старт вместе с Windows", AutostartRows()));
-            col.Children.Add(Section("Программа", "Версия и файлы", ProgramRows()));
-            col.Children.Add(Section("Расширенные", "VPN, Telegram и данные", AdvancedRows()));
+            col.Children.Add(new TextBlock
+            {
+                Text = "Поиск по настройкам",
+                FontSize = 11.5,
+                Foreground = Theme.P.TextMute,
+                Margin = new Thickness(2, 0, 0, 6)
+            });
+            var search = Ui.Input("", delegate (string text) { ApplyFilter(_cards, text); }, false, false);
+            search.Margin = new Thickness(0, 0, 0, 12);
+            col.Children.Add(search);
+            _cards = new StackPanel();
+            col.Children.Add(_cards);
+            AddSection("Соединение", "Какой путь использовать по умолчанию", ModeRows());
+            AddSection("Обход DPI", "Папка zapret и пресет", BypassRows());
+            AddSection("Стабильность", "Поведение при сбоях и завершении", StabilityRows());
+            AddSection("Сеть и автоматизация", "TLS, QUIC, скорость, расписание, телефон", AutomationRows());
+            AddSection("Безопасность и защита", "Откат, античит, пароль прокси, клавиши, домены", SecurityRows());
+            AddSection("Интерфейс", "Тема и поведение окна", InterfaceRows());
+            AddSection("Автозапуск", "Старт вместе с Windows", AutostartRows());
+            AddSection("Программа", "Версия и файлы", ProgramRows());
+            AddSection("Расширенные", "VPN, Telegram и данные", AdvancedRows());
             return Ui.Scroll(col);
+        }
+
+        private StackPanel _cards;
+
+        /// <summary>Добавить секцию и запомнить её текст для поиска.</summary>
+        private void AddSection(string title, string hint, UIElement content)
+        {
+            var card = Section(title, hint, content);
+            var element = card as FrameworkElement;
+            if (element != null) element.Tag = TextOf(card);
+            _cards.Children.Add(card);
+        }
+
+        private static void ApplyFilter(StackPanel host, string query)
+        {
+            if (host == null) return;
+            string text = (query ?? "").Trim();
+            foreach (var child in host.Children)
+            {
+                var element = child as FrameworkElement;
+                if (element == null) continue;
+                string tag = (element.Tag as string) ?? "";
+                element.Visibility = text.Length == 0 || tag.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0
+                    ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private static string TextOf(DependencyObject node)
+        {
+            var builder = new System.Text.StringBuilder();
+            CollectText(node, builder);
+            return builder.ToString();
+        }
+
+        private static void CollectText(DependencyObject node, System.Text.StringBuilder builder)
+        {
+            if (node == null) return;
+            var label = node as TextBlock;
+            if (label != null) builder.Append(label.Text).Append(' ');
+            var box = node as TextBox;
+            if (box != null) builder.Append(box.Text).Append(' ');
+            foreach (var child in System.Windows.LogicalTreeHelper.GetChildren(node))
+            {
+                var element = child as DependencyObject;
+                if (element != null) CollectText(element, builder);
+            }
         }
 
         private UIElement Section(string title, string hint, UIElement content)
@@ -1697,6 +1838,46 @@ namespace ZapretNative
         private UIElement AutomationRows()
         {
             var stack = new StackPanel();
+            var browserModes = new string[] { "Выключен", "Только выбранные сайты", "Весь браузер" };
+            int browserIndex = _app.Cfg.BrowserVpnMode == BrowserProxy.ModeAll ? 2
+                : (_app.Cfg.BrowserVpnMode == BrowserProxy.ModeSelected ? 1 : 0);
+            stack.Children.Add(Ui.RowItem("Браузерный VPN (PAC)",
+                "Выбранные сайты идут через INCY, остальное — напрямую; QUIC лучше выключить",
+                Ui.Picker(browserModes, browserIndex, delegate (int selected)
+                {
+                    _app.Cfg.BrowserVpnMode = selected == 2 ? BrowserProxy.ModeAll
+                        : (selected == 1 ? BrowserProxy.ModeSelected : BrowserProxy.ModeOff);
+                    string info;
+                    if (BrowserProxy.Apply(_app, out info)) _app.Log.Info("Браузерный VPN: " + info);
+                    else _app.Log.Warn("Браузерный VPN: " + info);
+                    _app.Save();
+                    _window.Rebuild();
+                })));
+            var browserList = Ui.Ghost("Открыть список сайтов", delegate
+            {
+                BrowserProxy.EnsureList(_app);
+                try { Process.Start(new ProcessStartInfo(BrowserProxy.ListPath(_app)) { UseShellExecute = true }); }
+                catch (Exception ex) { _app.Log.Warn("Список сайтов: " + ex.Message); }
+            });
+            browserList.Margin = new Thickness(0, 8, 0, 0);
+            browserList.HorizontalAlignment = HorizontalAlignment.Left;
+            stack.Children.Add(browserList);
+            stack.Children.Add(SwitchRow("Голос Discord в браузерном режиме",
+                "Добавляет UDP 19294-19344 и 50000-50100 к браузерному пресету",
+                _app.Cfg.BrowserVoice, delegate (bool value)
+            {
+                _app.Cfg.BrowserVoice = value;
+                _app.Save();
+                if (string.Equals(_app.Cfg.Scenario, "browser", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(_app.Cfg.Preset, BrowserPreset.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    string buildError;
+                    if (BrowserPreset.Build(_app.Zapret.Dir, _app.Zapret.PresetForScenario("auto"), value, out buildError))
+                        _app.Log.Info("Пресет браузера пересобран: голос Discord " + (value ? "включён" : "выключен"));
+                    else
+                        _app.Log.Warn("Пресет браузера: " + buildError);
+                }
+            }));
             var tlsNames = new string[] { "TLS 1.2", "TLS 1.3", "авто (1.2 → 1.3)" };
             int tlsIndex = TlsSetup.Normalize(_app.Cfg.TlsMode) == "13" ? 1 : (TlsSetup.Normalize(_app.Cfg.TlsMode) == "auto" ? 2 : 0);
             stack.Children.Add(Ui.RowItem("Профиль TLS", "1.2 работает там, где DPI режет 1.3 (Discord)", Ui.Picker(tlsNames, tlsIndex, delegate (int selected)

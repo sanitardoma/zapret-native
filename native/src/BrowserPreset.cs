@@ -13,7 +13,7 @@ namespace ZapretNative
     {
         public const string Name = "browser-only.bat";
 
-        public static bool Build(string zapretDir, string basePreset, out string error)
+        public static bool Build(string zapretDir, string basePreset, bool voice, out string error)
         {
             error = "";
             try
@@ -42,14 +42,14 @@ namespace ZapretNative
                     var line = lines[i];
                     // Убираем прежние фильтры пресета и ставим свои: TCP 80,443 и UDP 443.
                     line = Regex.Replace(line, @"--wf-tcp-out=\S+", "--wf-tcp-out=80,443");
-                    line = Regex.Replace(line, @"--wf-udp-out=\S+", "--wf-udp-out=443");
+                    line = Regex.Replace(line, @"--wf-udp-out=\S+", voice ? "--wf-udp-out=443,19294-19344,50000-50100" : "--wf-udp-out=443");
                     if (line.IndexOf("--wf-tcp-out=", StringComparison.Ordinal) < 0)
                     {
                         line = line.Replace("winws2.exe\"", "winws2.exe\" --wf-tcp-out=80,443");
                     }
                     if (line.IndexOf("--wf-udp-out=", StringComparison.Ordinal) < 0)
                     {
-                        line = line.Replace("winws2.exe\"", "winws2.exe\" --wf-udp-out=443");
+                        line = line.Replace("winws2.exe\"", "winws2.exe\" " + (voice ? "--wf-udp-out=443,19294-19344,50000-50100" : "--wf-udp-out=443"));
                     }
                     lines[i] = line;
                     patched = true;

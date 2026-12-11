@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -335,6 +336,74 @@ namespace ZapretNative
         }
 
         /// <summary>Сохраняет конфиг; false — если запись не удалась (файл занят, нет места).</summary>
+        /// <summary>Привести значения конфига к допустимым: битые числа и пути не должны ломать запуск.</summary>
+        public static bool Normalize(AppConfig cfg)
+        {
+            bool changed = false;
+            int value;
+
+            value = cfg.CheckTimeoutSeconds < 1 ? 1 : (cfg.CheckTimeoutSeconds > 60 ? 60 : cfg.CheckTimeoutSeconds);
+            if (value != cfg.CheckTimeoutSeconds) { cfg.CheckTimeoutSeconds = value; changed = true; }
+
+            value = cfg.SpeedTestBytes < 100000 ? 100000 : (cfg.SpeedTestBytes > 10000000 ? 10000000 : cfg.SpeedTestBytes);
+            if (value != cfg.SpeedTestBytes) { cfg.SpeedTestBytes = value; changed = true; }
+
+            value = cfg.SpeedWatchMinutes < 1 ? 1 : (cfg.SpeedWatchMinutes > 1440 ? 1440 : cfg.SpeedWatchMinutes);
+            if (value != cfg.SpeedWatchMinutes) { cfg.SpeedWatchMinutes = value; changed = true; }
+
+            value = cfg.SpeedWatchMinMbps < 0 ? 0 : (cfg.SpeedWatchMinMbps > 10000 ? 10000 : cfg.SpeedWatchMinMbps);
+            if (value != cfg.SpeedWatchMinMbps) { cfg.SpeedWatchMinMbps = value; changed = true; }
+
+            value = cfg.WatchdogRestarts < 0 ? 0 : (cfg.WatchdogRestarts > 10 ? 10 : cfg.WatchdogRestarts);
+            if (value != cfg.WatchdogRestarts) { cfg.WatchdogRestarts = value; changed = true; }
+
+            value = cfg.IncyPort < 1 ? 10808 : (cfg.IncyPort > 65535 ? 10808 : cfg.IncyPort);
+            if (value != cfg.IncyPort) { cfg.IncyPort = value; changed = true; }
+
+            value = cfg.LanProxyPort < 1 ? 10809 : (cfg.LanProxyPort > 65535 ? 10809 : cfg.LanProxyPort);
+            if (value != cfg.LanProxyPort) { cfg.LanProxyPort = value; changed = true; }
+
+            value = cfg.Mtu;
+            if (value != 0 && (value < 576 || value > 1500))
+            {
+                cfg.Mtu = value < 576 ? 576 : 1500;
+                changed = true;
+            }
+
+            value = cfg.WindowWidth < 1000 ? 1180 : (cfg.WindowWidth > 4000 ? 4000 : cfg.WindowWidth);
+            if (value != cfg.WindowWidth) { cfg.WindowWidth = value; changed = true; }
+
+            value = cfg.WindowHeight < 660 ? 780 : (cfg.WindowHeight > 3000 ? 3000 : cfg.WindowHeight);
+            if (value != cfg.WindowHeight) { cfg.WindowHeight = value; changed = true; }
+
+            if (cfg.Theme != "dark" && cfg.Theme != "light") { cfg.Theme = "dark"; changed = true; }
+            if (cfg.Lang != "ru" && cfg.Lang != "en") { cfg.Lang = "ru"; changed = true; }
+            if (cfg.Scenario != "auto" && cfg.Scenario != "games" && cfg.Scenario != "stream"
+                && cfg.Scenario != "max" && cfg.Scenario != "browser")
+            {
+                cfg.Scenario = "auto";
+                changed = true;
+            }
+            if (cfg.BrowserVpnMode != BrowserProxy.ModeOff && cfg.BrowserVpnMode != BrowserProxy.ModeSelected
+                && cfg.BrowserVpnMode != BrowserProxy.ModeAll)
+            {
+                cfg.BrowserVpnMode = BrowserProxy.ModeOff;
+                changed = true;
+            }
+            if (!string.IsNullOrEmpty(cfg.Preset)
+                && (cfg.Preset.IndexOf('\\') >= 0 || cfg.Preset.IndexOf('/') >= 0 || cfg.Preset.IndexOf("..") >= 0))
+            {
+                cfg.Preset = "";
+                changed = true;
+            }
+            if (cfg.ZapretDir != null && cfg.ZapretDir.Length > 0 && cfg.ZapretDir.EndsWith("\\"))
+            {
+                cfg.ZapretDir = cfg.ZapretDir.TrimEnd('\\');
+                changed = true;
+            }
+            return changed;
+        }
+
         public bool Save(AppConfig cfg)
         {
             lock (_saveGate)
@@ -476,6 +545,47 @@ namespace ZapretNative
             return output.IndexOf("<BootTrigger>", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+
+        /// <summary>Где сейчас зарегистрирован автозапуск: ключ Run или задача планировщика.</summary>
+        public static string AutostartTarget()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(
+                    @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", false))
+                {
+                    if (key != null)
+                    {
+                        string value = Convert.ToString(key.GetValue(TaskName, ""));
+                        if (!string.IsNullOrEmpty(value)) return value;
+                    }
+                }
+            }
+            catch { }
+            string output;
+            if (RunTool("schtasks.exe", "/Query /TN \"" + TaskName + "\" /XML", out output))
+            {
+                var match = Regex.Match(output, @"<Command>(.*?)</Command>",
+                    RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                if (match.Success) return match.Groups[1].Value.Trim();
+            }
+            return "";
+        }
+
+        /// <summary>Переписать автозапуск на текущий путь (после переноса папки).</summary>
+        public static bool RepairAutostart(string exePath, out string info)
+        {
+            string mode = AutostartMode();
+            if (mode == "none")
+            {
+                info = "автозапуск выключен";
+                return true;
+            }
+            bool boot = AutostartAtBoot();
+            bool ok = ApplyAutostart(true, exePath, boot);
+            info = ok ? "автозапуск обновлён на текущий путь" : "не удалось обновить автозапуск";
+            return ok;
+        }
         public static bool AutostartEnabled()
         {
             return AutostartMode() != "none";
