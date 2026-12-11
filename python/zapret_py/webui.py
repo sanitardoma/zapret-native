@@ -1270,11 +1270,7 @@ class Api:
         return {}
 
     def act_exit(self) -> dict[str, Any]:
-        width = getattr(self._window, "width", None)
-        height = getattr(self._window, "height", None)
-        if isinstance(width, int) and isinstance(height, int):
-            self.state.config.window_width = max(1000, width)
-            self.state.config.window_height = max(660, height)
+        # Размер приходит из JS (DIP) в resized(); физические пиксели сюда не пишем.
         self.state.shutdown(True)
         if self.state.tray is not None:
             self.state.tray.stop()
@@ -1294,8 +1290,15 @@ class Api:
         try:
             handle = _hwnd(self._window)
             if handle:
-                ctypes.windll.user32.ReleaseCapture()
-                ctypes.windll.user32.SendMessageW(handle, 0xA1, 2, 0)
+                user32 = ctypes.windll.user32
+                user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+                user32.ReleaseCapture.argtypes = []
+                user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                                ctypes.c_size_t, ctypes.c_ssize_t]
+                user32.SendMessageW.restype = ctypes.c_ssize_t
+                user32.SetForegroundWindow(handle)
+                user32.ReleaseCapture()
+                user32.SendMessageW(handle, 0xA1, 2, 0)
         except Exception:  # noqa: BLE001 - перетаскивание не критично
             return {}
         return {}
@@ -2240,9 +2243,50 @@ class Api:
 
     # --- служебное
     def ready(self) -> dict[str, Any]:
+        _place_window(_hwnd(self._window))
+        _enable_window_resize(_hwnd(self._window))
         return {}
 
-    def resized(self) -> dict[str, Any]:
+    def window_rect(self) -> dict[str, int]:
+        """Текущее окно в физических пикселях — для перетаскивания и краёв."""
+        from ctypes import wintypes
+
+        handle = _hwnd(self._window)
+        if not handle:
+            return {}
+        rect = wintypes.RECT()
+        ctypes.windll.user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.RECT)]
+        ctypes.windll.user32.GetWindowRect(handle, ctypes.byref(rect))
+        return {"left": rect.left, "top": rect.top,
+                "width": rect.right - rect.left, "height": rect.bottom - rect.top}
+
+    def move_window(self, left: int = 0, top: int = 0) -> dict[str, Any]:
+        handle = _hwnd(self._window)
+        if handle:
+            ctypes.windll.user32.SetWindowPos.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+            ctypes.windll.user32.SetWindowPos(handle, 0, int(left), int(top), 0, 0, 0x0015)
+        return {}
+
+    def resize_window(self, width: int = 0, height: int = 0) -> dict[str, Any]:
+        handle = _hwnd(self._window)
+        if handle:
+            ctypes.windll.user32.SetWindowPos.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+            ctypes.windll.user32.SetWindowPos(handle, 0, 0, 0,
+                                              max(900, int(width)), max(600, int(height)), 0x0016)
+        return {}
+
+    def resized(self, width: int = 0, height: int = 0) -> dict[str, Any]:
+        try:
+            value_w, value_h = int(width), int(height)
+        except (TypeError, ValueError):
+            return {}
+        if value_w >= 800 and value_h >= 500:
+            self.state.config.window_width = max(1000, min(value_w, 2400))
+            self.state.config.window_height = max(660, min(value_h, 1600))
         return {}
 
     def to(self, message: str) -> dict[str, Any]:  # pragma: no cover - заглушка
@@ -2276,8 +2320,79 @@ def _hwnd(window) -> int:
         target = getattr(window, attribute, None)
         handle = getattr(target, "Handle", None) or getattr(target, "hwnd", None)
         if handle:
-            return int(handle)
-    return 0
+            root = ctypes.windll.user32.GetAncestor(int(handle), 2)  # GA_ROOT
+            return int(root or handle)
+    return _window_by_pid()
+
+
+def _window_by_pid() -> int:
+    """Видимое верхнеуровневое окно процесса с наибольшей площадью."""
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    process_id = ctypes.windll.kernel32.GetCurrentProcessId()
+    found: list[tuple[int, int]] = []
+    prototype = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def callback(hwnd, _lparam):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == process_id and user32.IsWindowVisible(hwnd):
+            rect = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            area = (rect.right - rect.left) * (rect.bottom - rect.top)
+            if area > 0:
+                found.append((area, int(hwnd)))
+        return True
+
+    user32.EnumWindows(prototype(callback), 0)
+    found.sort(reverse=True)
+    return found[0][1] if found else 0
+
+
+
+def _enable_window_resize(handle: int) -> None:
+    """Frameless-окно: WS_THICKFRAME даёт края и изменение размера."""
+    if not handle:
+        return
+    user32 = ctypes.windll.user32
+    try:
+        user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        user32.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+        user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+        user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        style = user32.GetWindowLongPtrW(handle, -16)
+        user32.SetWindowLongPtrW(handle, -16, style | 0x00040000 | 0x00010000)
+        user32.SetWindowPos(handle, 0, 0, 0, 0, 0, 0x0027)
+    except Exception:  # noqa: BLE001 - оформление окна не критично
+        return
+
+
+def _place_window(handle: int) -> None:
+    """Вернуть окно на экран: у pywebview бывает сохранённая позиция вне монитора."""
+    if not handle:
+        return
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    rect = wintypes.RECT()
+    work = wintypes.RECT()
+    user32.GetWindowRect(handle, ctypes.byref(rect))
+    user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(work), 0)  # SPI_GETWORKAREA
+    width = rect.right - rect.left
+    height = rect.bottom - rect.top
+    outside = (rect.left < work.left - 40 or rect.top < work.top - 40
+               or rect.right > work.right + 40 or rect.bottom > work.bottom + 40)
+    if width < 500 or height < 300 or outside:
+        width = min(1280, work.right - work.left - 40)
+        height = min(800, work.bottom - work.top - 40)
+        left = work.left + (work.right - work.left - width) // 2
+        top = work.top + (work.bottom - work.top - height) // 2
+        user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        user32.SetWindowPos(handle, 0, left, top, width, height, 0x0014)
 
 
 def _home_snapshot(state: UiState) -> dict[str, Any]:
@@ -2547,6 +2662,19 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     # масштаб DPI применяет сам pywebview, повторно умножать нельзя.
     width = max(1000, int(getattr(config, "window_width", 1180) or 1180))
     height = max(660, int(getattr(config, "window_height", 780) or 780))
+    try:
+        user32 = ctypes.windll.user32
+        dpi = user32.GetDpiForSystem() or 96
+        scale = dpi / 96.0
+        screen_w = int(user32.GetSystemMetrics(0) / scale)
+        screen_h = int(user32.GetSystemMetrics(1) / scale)
+        width = min(width, max(1000, int(screen_w * 0.80)))
+        height = min(height, max(660, int(screen_h * 0.80)))
+        width = min(width, 1280)
+        height = min(height, 800)
+    except Exception:  # noqa: BLE001, S110 - размер экрана не критичен
+        pass
+    state.native_frame = True
     window = webview.create_window(
         "Запрет — обход блокировок",
         html=_render_screen(state),
@@ -2554,8 +2682,7 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
         width=width,
         height=height,
         min_size=(1000, 660),
-        frameless=True,
-        easy_drag=False,
+        frameless=False,
         background_color="#0D0F13",
         text_select=False,
     )
@@ -2564,6 +2691,10 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     api.start_tray()
 
     def on_loaded() -> None:
+        _place_window(_hwnd(window))
+        _enable_window_resize(_hwnd(window))
+        threading.Timer(2.0, lambda: (_place_window(_hwnd(window)),
+                                      _enable_window_resize(_hwnd(window)))).start()
         state.on_startup()
 
     window.events.loaded += on_loaded

@@ -178,24 +178,46 @@
     if (p) p.call("set_text", [el.dataset.ch, el.value]).catch(function () {});
   });
 
-  var dragStart = null;
+  var dragState = null;
+  var resizeState = null;
+  function ratio() { return window.devicePixelRatio || 1; }
   app.addEventListener("mousedown", function (e) {
-    var el = e.target.closest("[data-drag]");
-    if (!el || e.button !== 0) return;
-    dragStart = { x: e.screenX, y: e.screenY, moved: false };
+    if (e.button !== 0) return;
+    var handle = e.target.closest("[data-resize]");
+    var bar = e.target.closest("[data-drag]");
+    if (!handle && !bar) return;
     var p = api();
-    if (p) p.call("drag_begin", []).catch(function () {});
+    if (!p) return;
+    e.preventDefault();
+    p.call("window_rect", []).then(function (rect) {
+      if (handle) {
+        resizeState = { edge: handle.dataset.resize, x: e.screenX, y: e.screenY,
+                        w: rect.width, h: rect.height };
+      } else {
+        dragState = { x: e.screenX, y: e.screenY, left: rect.left, top: rect.top };
+      }
+    }).catch(function () {});
   });
-
   document.addEventListener("mousemove", function (e) {
-    if (!dragStart) return;
-    if (Math.abs(e.screenX - dragStart.x) > 3 || Math.abs(e.screenY - dragStart.y) > 3) dragStart.moved = true;
+    var p = api();
+    if (!p) return;
+    var k = ratio();
+    if (dragState) {
+      p.call("move_window", [Math.round(dragState.left + (e.screenX - dragState.x) * k),
+                             Math.round(dragState.top + (e.screenY - dragState.y) * k)])
+        .catch(function () {});
+    } else if (resizeState) {
+      var width = resizeState.w;
+      var height = resizeState.h;
+      if (resizeState.edge.indexOf("r") >= 0) width = resizeState.w + (e.screenX - resizeState.x) * k;
+      if (resizeState.edge.indexOf("b") >= 0) height = resizeState.h + (e.screenY - resizeState.y) * k;
+      p.call("resize_window", [Math.round(width), Math.round(height)]).catch(function () {});
+    }
   });
-
   document.addEventListener("mouseup", function () {
-    dragStart = null;
+    dragState = null;
+    resizeState = null;
   });
-
   app.addEventListener("dblclick", function (e) {
     if (!e.target.closest("[data-drag]")) return;
     call("maximize", []);
@@ -244,7 +266,11 @@
     zoom();
     window.addEventListener("resize", function () {
       var p = api();
-      if (p) p.call("resized", []).catch(function () {});
+      if (p) p.call("resized", [window.innerWidth, window.innerHeight]).catch(function () {});
+    });
+    app.addEventListener("dblclick", function (e) {
+      var p = api();
+      if (p && e.target.closest("[data-drag]")) p.call("maximize", []).catch(function () {});
     });
     await render(false);
     setInterval(tick, 1000);

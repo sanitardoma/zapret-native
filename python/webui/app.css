@@ -295,3 +295,8 @@ textarea:focus {
   outline: 2px solid var(--green);
   outline-offset: 2px;
 }
+
+.resize-handle { position: fixed; z-index: 99999; }
+.rs-r { top: 0; right: 0; width: 5px; height: 100%; cursor: ew-resize; }
+.rs-b { left: 0; bottom: 0; height: 5px; width: 100%; cursor: ns-resize; }
+.rs-br { right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; z-index: 100000; }

@@ -120,9 +120,10 @@ def header(state, active: str) -> str:
         k.icon_button(k.ICON_MOON, "Светлая или тёмная тема", a=k.act("toggle_theme"))
         + k.m(k.ghost("Отключить всё", a=k.act("stop_all")), left=8)
         + k.m(k.ghost("Выход", a=k.act("exit")), left=8, right=12)
-        + window_button(k.ICON_MINUS, False, k.act("minimize"))
-        + window_button(k.ICON_SQUARE, False, k.act("maximize"), k_key="maxGlyph")
-        + window_button(k.ICON_CLOSE, True, k.act("close")),
+        + ("" if getattr(state, "native_frame", False) else
+           window_button(k.ICON_MINUS, False, k.act("minimize"))
+           + window_button(k.ICON_SQUARE, False, k.act("maximize"), k_key="maxGlyph")
+           + window_button(k.ICON_CLOSE, True, k.act("close"))),
         css_=k.st(display="flex", flex_direction="row", align_items="center", flex="0 0 auto"),
     )
     return k.el(drag + right, css_=k.st(
@@ -140,7 +141,11 @@ def shell(state, active: str, content: str, overlay: str = "") -> str:
     ))
     main = k.el(header(state, active) + body,
                 css_=k.st(flex="1 1 auto", min_width="0", display="flex", flex_direction="column"))
+    handles = "" if getattr(state, "native_frame", False) else "".join(
+        f'<div class="resize-handle rs-{edge}" data-resize="{edge}"></div>'
+        for edge in ("r", "b", "br")
+    )
     return k.el(
-        sidebar(state, active) + main + overlay,
+        sidebar(state, active) + main + overlay + handles,
         css_=k.st(display="flex", flex_direction="row", height="100%"),
     )
