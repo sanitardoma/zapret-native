@@ -2191,6 +2191,17 @@ namespace ZapretNative
         {
             var stack = new StackPanel();
             stack.Children.Add(Ui.RowItem("Версия", App.Version + " · нативная сборка", null));
+            stack.Children.Add(Ui.RowItem("Мастер первого запуска", "Показать заново: папка zapret, драйвер, пресет",
+                Ui.Ghost("Запустить", delegate
+                {
+                    _app.Cfg.WizardDone = false;
+                    _app.Save();
+                    var wizard = new WizardWindow(_app);
+                    try { wizard.Owner = _window; } catch { }
+                    wizard.ShowDialog();
+                    _app.Save();
+                    _window.Rebuild();
+                })));
             stack.Children.Add(Ui.RowItem("Конфиг", _app.Store.ConfigPath, Ui.Ghost("Открыть", delegate
             {
                 try { Process.Start(new ProcessStartInfo(_app.Store.ConfigPath) { UseShellExecute = true }); } catch { }

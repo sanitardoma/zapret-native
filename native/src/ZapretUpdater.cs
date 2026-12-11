@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 
 namespace ZapretNative
 {
@@ -98,6 +99,19 @@ namespace ZapretNative
                     error = "архив подозрительно маленький";
                     return "";
                 }
+                // GitHub отдаёт digest ассета (sha256:...): сверяем архив, чтобы исключить подмену.
+                string digest = ZipDigest(json);
+                if (!string.IsNullOrEmpty(digest) && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                {
+                    string expected = digest.Substring("sha256:".Length).Trim();
+                    string actual = HashUtil.Sha256File(tempZip);
+                    if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                    {
+                        error = "SHA-256 архива не совпал с релизом — скачивание отклонено";
+                        return "";
+                    }
+                    if (log != null) log("SHA-256 архива совпал с релизом");
+                }
                 var parent = Directory.GetParent(currentDir.TrimEnd('\\'));
                 if (parent == null)
                 {
@@ -182,6 +196,31 @@ namespace ZapretNative
         }
 
         /// <summary>Первый zip-ассет релиза, иначе zipball.</summary>
+        /// <summary>digest zip-ассета из release JSON GitHub (sha256:...), если он есть.</summary>
+        private static string ZipDigest(string json)
+        {
+            try
+            {
+                var serializer = new JavaScriptSerializer();
+                var root = serializer.Deserialize<Dictionary<string, object>>(json);
+                if (root == null || !root.ContainsKey("assets")) return "";
+                var assets = root["assets"] as object[];
+                if (assets == null) return "";
+                foreach (var item in assets)
+                {
+                    var asset = item as Dictionary<string, object>;
+                    if (asset == null) continue;
+                    string url = Convert.ToString(asset.ContainsKey("browser_download_url") ? asset["browser_download_url"] : "");
+                    if (!url.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
+                    return Convert.ToString(asset.ContainsKey("digest") ? asset["digest"] : "");
+                }
+            }
+            catch
+            {
+            }
+            return "";
+        }
+
         private static string ZipAsset(string json)
         {
             int index = 0;

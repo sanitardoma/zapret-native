@@ -60,6 +60,8 @@ namespace ZapretNative
                 foreach (var arg in args)
                 {
                     if (arg.StartsWith("--selftest:", StringComparison.OrdinalIgnoreCase)) selfTest = arg.Substring("--selftest:".Length);
+                    // --diagnose как в bypass-tray: отчёт о состоянии без открытия окна.
+                    if (string.Equals(arg, "--diagnose", StringComparison.OrdinalIgnoreCase)) selfTest = "report";
                 }
             }
             if (!string.IsNullOrEmpty(selfTest))
@@ -67,7 +69,6 @@ namespace ZapretNative
                 RunSelfTest(selfTest);
                 return;
             }
-
             if (!noElevate && !elevated && !safeMode)
             {
                 try
