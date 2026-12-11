@@ -964,6 +964,23 @@ namespace ZapretNative
             string error;
             if (!Zapret.Start(preset, out error))
             {
+                // Драйвер мог остаться в STOPPED после сбоя: поднимаем службу и пробуем ещё раз.
+                Log.Warn("Обход DPI не запущен (" + error + "), пробую починить окружение");
+                string repair;
+                if (Zapret.RepairEnvironment(out repair))
+                {
+                    Log.Info("Окружение: " + repair + " — повторяю запуск");
+                    if (Zapret.Start(preset, out error))
+                    {
+                        Cfg.Preset = preset;
+                        Save();
+                        return;
+                    }
+                }
+                else
+                {
+                    Log.Warn("Окружение: " + repair);
+                }
                 Log.Error("Обход DPI не запущен: " + error);
                 return;
             }

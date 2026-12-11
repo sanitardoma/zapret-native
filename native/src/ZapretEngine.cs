@@ -232,6 +232,51 @@ namespace ZapretNative
             return "не установлен";
         }
 
+        /// <summary>Починить окружение перед повтором запуска: поднять остановленную службу WinDivert.</summary>
+        public bool RepairEnvironment(out string info)
+        {
+            info = "";
+            try
+            {
+                string state = DriverState();
+                if (string.Equals(state, "RUNNING", StringComparison.OrdinalIgnoreCase))
+                {
+                    info = "драйвер уже работает";
+                    return true;
+                }
+                if (state.IndexOf("не установлен", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    info = "драйвер WinDivert не установлен — нужен рабочий архив zapret с driver/";
+                    return false;
+                }
+                string output = "";
+                try
+                {
+                    ConfigStore.RunTool("sc.exe", "start windivert", out output);
+                }
+                catch (Exception ex)
+                {
+                    info = "sc start: " + ex.Message;
+                }
+                for (int i = 0; i < 10; i++)
+                {
+                    Thread.Sleep(200);
+                    if (string.Equals(DriverState(), "RUNNING", StringComparison.OrdinalIgnoreCase))
+                    {
+                        info = "служба WinDivert запущена";
+                        return true;
+                    }
+                }
+                info = "не удалось запустить WinDivert: " + (output ?? "").Trim();
+                return false;
+            }
+            catch (Exception ex)
+            {
+                info = ex.Message;
+                return false;
+            }
+        }
+
         /// <summary>Запуск пресета через cmd (как это делает сам zapret: service.bat + winws2).</summary>
         public bool Start(string preset, out string error)
         {
