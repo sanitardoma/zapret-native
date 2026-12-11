@@ -41,6 +41,7 @@ namespace ZapretNative
             { "Настройки", "Settings" },
             { "Свернуть в трей", "Minimize to tray" },
             { "Выход", "Quit" },
+            { "Браузер", "Browser" },
             { "Скачать zapret", "Download zapret" },
             { "Kill switch: блокировать трафик, если обход упал", "Kill switch: block traffic if bypass fails" },
             { "Снять блокировку", "Remove block" },

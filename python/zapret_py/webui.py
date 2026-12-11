@@ -425,7 +425,8 @@ class UiState:
         presets = list(self.config.presets) or list_presets(self.config.zapret_dir)
         if not presets:
             return ""
-        marker = {"games": "ALT", "stream": "FAKE TLS AUTO", "max": "EXP"}.get(scenario, "")
+        marker = {"games": "ALT", "stream": "FAKE TLS AUTO", "max": "EXP",
+                  "browser": "TLS"}.get(scenario, "")
         if marker:
             for name in presets:
                 if marker.lower() in name.lower():
@@ -990,7 +991,8 @@ class UiState:
 
 
 def scenario_title(scenario: str) -> str:
-    return {"games": "Игры", "stream": "Стримы", "max": "Максимум"}.get(scenario, "Просто работает")
+    return {"games": "Игры", "stream": "Стримы", "max": "Максимум",
+            "browser": "Браузер"}.get(scenario, "Просто работает")
 
 
 # ---------------------------------------------------------------- Мост к JS

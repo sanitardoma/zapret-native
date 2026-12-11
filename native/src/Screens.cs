@@ -524,6 +524,7 @@ namespace ZapretNative
             stack.Children.Add(ScenarioRow("games", "Игры", "Античит требует TUN — здесь только обход UDP"));
             stack.Children.Add(ScenarioRow("stream", "Стримы", "Стабильный аплоад, QUIC выключен"));
             stack.Children.Add(ScenarioRow("max", "Максимум", "Самый агрессивный пресет"));
+            stack.Children.Add(ScenarioRow("browser", "Браузер", "Приоритет HTTPS: QUIC выключен, браузер идёт по TCP 443"));
             return stack;
         }
 

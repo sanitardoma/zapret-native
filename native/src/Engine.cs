@@ -651,7 +651,7 @@ namespace ZapretNative
     /// <summary>Общее состояние приложения: настройки, журнал, движки.</summary>
     public sealed class App
     {
-        public const string Version = "3.13.4";
+        public const string Version = "3.13.5";
 
         public readonly AppConfig Cfg;
         public readonly ConfigStore Store;
@@ -2107,6 +2107,13 @@ namespace ZapretNative
                 Cfg.Quic = true;
                 Cfg.DiscordUdp = true;
             }
+            else if (scenario == "browser")
+            {
+                // Браузер в приоритете: QUIC выключен, чтобы Chrome/Edge/Firefox шли по TCP 443 —
+                // это самый предсказуемый путь для обхода DPI.
+                Cfg.Quic = false;
+                Cfg.DiscordUdp = true;
+            }
             else
             {
                 Cfg.Quic = false;
@@ -2133,6 +2140,7 @@ namespace ZapretNative
                 case "games": return "Игры";
                 case "stream": return "Стримы";
                 case "max": return "Максимум";
+                case "browser": return "Браузер";
                 default: return "Просто работает";
             }
         }

@@ -580,6 +580,10 @@ namespace ZapretNative
             {
                 foreach (var name in presets) if (name.IndexOf("EXP", StringComparison.OrdinalIgnoreCase) >= 0) return name;
             }
+            else if (scenario == "browser")
+            {
+                foreach (var name in presets) if (name.IndexOf("TLS", StringComparison.OrdinalIgnoreCase) >= 0) return name;
+            }
             foreach (var name in presets)
             {
                 if (string.Equals(name, "general.bat", StringComparison.OrdinalIgnoreCase)) return name;
