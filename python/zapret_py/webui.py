@@ -2128,6 +2128,14 @@ class Api:
         self.state.wizard_step = max(0, self.state.wizard_step - 1)
         return self._render()
 
+    def act_wizard_reset(self) -> dict[str, Any]:
+        """Показать мастер первого запуска заново (идея wizard_reset из bypass-tray)."""
+        self.state.config.wizard_done = False
+        self.state.wizard_open = True
+        self.state.save()
+        self.state.journal.info("Мастер первого запуска открыт заново")
+        return {"render": True}
+
     def act_wizard_skip(self) -> dict[str, Any]:
         return self._wizard_finish()
 

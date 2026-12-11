@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -227,6 +228,15 @@ def zip_asset(release: dict) -> str:
     return str(release.get("zipball_url") or "")
 
 
+def zip_digest(release: dict) -> str:
+    """digest zip-ассета из release JSON GitHub (sha256:...), если он есть."""
+    for asset in release.get("assets") or []:
+        url = str(asset.get("browser_download_url") or "")
+        if url.lower().endswith(".zip"):
+            return str(asset.get("digest") or "")
+    return ""
+
+
 def _flatten(target: Path) -> None:
     """Распаковка может дать вложенную папку — поднимаем содержимое на уровень выше."""
     if (target / "service.bat").is_file():
@@ -316,6 +326,13 @@ def prepare_update(current_dir: str, log=None) -> tuple[str, str]:
             data = response.read()
         if len(data) < MIN_ARCHIVE_BYTES:
             return "", "архив подозрительно маленький"
+        digest = zip_digest(release)
+        if digest.lower().startswith("sha256:"):
+            expected = digest.split(":", 1)[1].strip().lower()
+            actual = hashlib.sha256(data).hexdigest()
+            if actual != expected:
+                return "", "SHA-256 архива не совпал с релизом — скачивание отклонено"
+            emit("SHA-256 архива совпал с релизом")
         temporary.write_bytes(data)
         if target.exists():
             shutil.rmtree(target, ignore_errors=True)

@@ -76,8 +76,8 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 в корне репозитория.
 ## Две версии
 
-- **[`native/`](native/)** — основная C#/WPF-версия 3.13.3: полный набор функций, из неё собран релизный ZIP.
-- **[`python/`](python/)** — полнофункциональный Python-порт: обход, проверки, автоподбор, Telegram, LAN-прокси, web-UI и tkinter-GUI.
+- **[`python/`](python/)** — **основная версия**: полный набор функций, web-UI и tkinter-GUI, релизы python-v0.5.x.
+- **[`native/`](native/)** — C#/WPF-версия (вторичная): те же функции, поддерживается по мере переноса из Python.
   Подробности — [python/README.md](python/README.md).
 
 ## Скриншоты
