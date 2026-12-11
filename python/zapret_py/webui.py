@@ -301,6 +301,28 @@ class UiState:
             result.append((float(self.config.last_speed_mbps), when))
         return result
 
+    def check_updates_quietly(self) -> None:
+        """Раз в сутки проверить манифест Python-сборки; ошибки — только в журнал."""
+        if not getattr(self.config, "check_app_updates", True):
+            return
+        import time as _time
+
+        if _time.time() - float(getattr(self.config, "update_checked_at", 0.0) or 0.0) < 86400:
+            return
+        url = str(getattr(self.config, "update_manifest_url", "") or "")
+        if not url:
+            return
+        self.config.update_checked_at = _time.time()
+        self.save()
+        from . import updateguard
+
+        info = updateguard.check(url, self.version)
+        if info.error and info.error != "обновлений нет":
+            self.journal.warn("Проверка обновлений: " + info.error)
+        elif updateguard.is_newer(info.latest, self.version):
+            self.journal.info(f"Доступна версия {info.latest} — Настройки → Программа → Проверить обновления")
+            self.notify("Обновление", f"Доступна версия {info.latest}")
+
     def record_health_day(self) -> None:
         days = getattr(self.config, "health_days", None)
         if not isinstance(days, list):
@@ -2439,6 +2461,7 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     telegram = TelegramBridge(config, journal, store.path.parent)
     state = UiState(store, config, journal, engine, scanner, incy, telegram)
     killswitch.cleanup()
+    threading.Thread(target=state.check_updates_quietly, daemon=True).start()
     if getattr(config, "browser_vpn_mode", browserproxy.MODE_OFF) != browserproxy.MODE_OFF:
         _backup, _info = browserproxy.apply(config.browser_vpn_mode, store.path.parent,
                                             int(config.incy_port), config.browser_vpn_backup)

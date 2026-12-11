@@ -156,7 +156,9 @@ class Config:
     anti_cheat_pause: bool = False
     anti_cheat_list: str = ""
     autostart_boot: bool = False
-    update_manifest_url: str = ""
+    update_manifest_url: str = "https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest-python.json"
+    update_checked_at: float = 0.0
+    check_app_updates: bool = True
     incy_exe: str = ""
     incy_port: int = 10808
     quic_discord: bool = False

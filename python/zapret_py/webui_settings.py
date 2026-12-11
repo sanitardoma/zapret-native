@@ -292,6 +292,8 @@ def _autostart_rows(state) -> str:
 def _program_rows(state) -> str:
     parts = [
         k.row_item("Версия", f"{state.version} · python-сборка", None),
+        _switch_row("Проверять обновления программы", "Раз в сутки тихо смотрит манифест",
+                    state.config.check_app_updates, "cfg_bool", "check_app_updates"),
         k.row_item("Мастер первого запуска", "Показать заново: папка zapret, драйвер, пресет",
                    k.ghost("Запустить", a=k.act("wizard_reset"))),
         k.row_item("Конфиг", str(state.store.path), k.ghost("Открыть", a=k.act("open_config"))),
