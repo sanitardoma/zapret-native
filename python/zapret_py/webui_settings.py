@@ -112,6 +112,8 @@ def _stability_rows(state) -> str:
         0,
         _switch_row("Останавливать обход и VPN при выходе", None, state.config.stop_on_exit,
                     "cfg_bool", "stop_on_exit"),
+        _switch_row("Kill switch: блокировать трафик, если обход упал", None,
+                    state.config.kill_switch, "cfg_bool", "kill_switch"),
         _switch_row("Следить за winws2 и перезапускать", None, state.config.watchdog,
                     "cfg_bool", "watchdog"),
         k.row_item("Таймаут проверки", "Сколько ждать ответа в одной попытке",

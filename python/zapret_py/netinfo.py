@@ -99,3 +99,103 @@ def fingerprint() -> str:
         mtu = 1500
     mac = gateway_mac(gateway)
     return format_fingerprint(oui_from_mac(mac), subnet_of(local), dns, mtu)
+
+
+_DNS_CACHE: tuple[float, list[str]] | None = None
+_IPV6_CACHE: tuple[float, list[str]] | None = None
+
+
+def _powershell_lines(script: str, ttl: float, cache_name: str) -> list[str]:
+    import time
+
+    from .winproc import run_hidden
+
+    global _DNS_CACHE, _IPV6_CACHE
+    cache = _DNS_CACHE if cache_name == "dns" else _IPV6_CACHE
+    now = time.monotonic()
+    if cache is not None and now - cache[0] < ttl:
+        return cache[1]
+    values: list[str] = []
+    try:
+        result = run_hidden(["powershell", "-NoProfile", "-Command", script], timeout=10)
+        data = (getattr(result, "stdout", b"") or b"") + (getattr(result, "stderr", b"") or b"")
+        if isinstance(data, bytes):
+            for encoding in ("utf-8", "cp866"):
+                try:
+                    output = data.decode(encoding)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            else:
+                output = data.decode("cp866", "replace")
+        else:
+            output = str(data)
+        for line in output.splitlines():
+            text = line.strip()
+            if text and text not in values:
+                values.append(text)
+    except Exception:  # noqa: BLE001 - диагностика не должна падать из-за PowerShell
+        values = []
+    if cache_name == "dns":
+        _DNS_CACHE = (now, values)
+    else:
+        _IPV6_CACHE = (now, values)
+    return values
+
+
+def dns_servers(ttl: float = 120.0) -> list[str]:
+    """DNS-серверы активных адаптеров (link-local fe80:: не считается утечкой)."""
+    values = _powershell_lines(
+        "Get-DnsClientServerAddress -AddressFamily IPv4,IPv6 | "
+        "Select-Object -ExpandProperty ServerAddresses",
+        ttl, "dns")
+    return [value for value in values if not value.lower().startswith("fe80")]
+
+
+def global_ipv6(ttl: float = 120.0) -> list[str]:
+    """Глобальные IPv6-адреса: они идут мимо SOCKS-прокси и могут утекать."""
+    values = _powershell_lines(
+        "Get-NetIPAddress -AddressFamily IPv6 | Select-Object -ExpandProperty IPAddress",
+        ttl, "ipv6")
+    result = []
+    for value in values:
+        lower = value.lower()
+        if lower.startswith(("fe80", "fc", "fd", "::1")):
+            continue
+        result.append(value)
+    return result
+
+
+def _private_dns(address: str) -> bool:
+    if address.startswith(("10.", "127.", "192.168.")):
+        return True
+    if address.startswith("172."):
+        parts = address.split(".")
+        if len(parts) > 1 and parts[1].isdigit() and 16 <= int(parts[1]) <= 31:
+            return True
+    lower = address.lower()
+    return lower.startswith(("fe80", "fc", "fd"))
+
+
+def dns_verdict(doh_text: str = "") -> str:
+    servers = dns_servers()
+    if not servers:
+        return "DNS-серверы не определены"
+    listing = ", ".join(servers)
+    if len(listing) > 64:
+        listing = listing[:64] + "…"
+    if "включ" in doh_text.lower():
+        return "DoH включён · " + listing
+    if any(_private_dns(server) for server in servers):
+        return listing + " — локальный DNS, возможна подмена"
+    return listing + " — без DoH провайдер видит запросы"
+
+
+def ipv6_verdict(vpn_running: bool) -> str:
+    addresses = global_ipv6()
+    if not addresses:
+        return "глобальных IPv6 нет"
+    listing = addresses[0]
+    if len(addresses) > 1:
+        listing += f" (+{len(addresses) - 1})"
+    return listing + (" — IPv6 идёт мимо туннеля" if vpn_running else " — IPv6 включён")

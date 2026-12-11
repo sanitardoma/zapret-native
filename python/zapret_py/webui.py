@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, loc
+from . import __version__, killswitch, loc
 from . import webui_dialogs as dialogs
 from . import webui_kit as k
 from . import webui_screens as screens
@@ -478,6 +478,9 @@ class UiState:
     def stop_all(self) -> None:
         self.engine.stop()
         self.incy.stop()
+        if self.config.kill_switch and killswitch.active():
+            _ok, info = killswitch.disable()
+            self.journal.info("Kill switch: " + info)
         self.journal.info("Всё выключено: обход, VPN, прокси")
 
     # --- кэш медленных проверок (tasklist, sc query) на пару секунд
@@ -638,7 +641,16 @@ class UiState:
             self.config.previous_preset = previous
         started, error = self.engine.start(preset)
         if not started:
+            if self.config.kill_switch and self.elevated:
+                _ok, info = killswitch.enable()
+                self.journal.warn("Kill switch: " + info)
+                if _ok:
+                    self.notify("Kill switch",
+                                "Обход не запустился — трафик заблокирован, снимите в диагностике")
             return False, error
+        if self.config.kill_switch and killswitch.active():
+            _ok, info = killswitch.disable()
+            self.journal.info("Kill switch: " + info)
         self.config.preset = preset
         self._bypass_started = True
         self._restarts = 0
@@ -723,6 +735,9 @@ class UiState:
             self.journal.info("Выход: обход и VPN остановлены")
         if self.tray is not None:
             self.tray.stop()
+        if self.config.kill_switch and killswitch.active():
+            _ok, info = killswitch.disable()
+            self.journal.info("Kill switch: " + info)
         manager = getattr(self, "_hotkeys", None)
         if manager is not None:
             manager.stop()
@@ -1045,6 +1060,11 @@ class Api:
         self.state.save()
         return {"render": True}
 
+    def act_killswitch_off(self) -> dict[str, Any]:
+        _ok, info = killswitch.disable()
+        self.state.journal.info("Kill switch: " + info)
+        return {"render": True}
+
     def act_stop_all(self) -> dict[str, Any]:
         self.state.stop_all()
         return {"render": True}
@@ -1174,6 +1194,9 @@ class Api:
             return {"error": "нет настройки " + key}
         setattr(self.state.config, key, not bool(getattr(self.state.config, key)))
         self.state.save()
+        if key == "kill_switch" and not getattr(self.state.config, key):
+            _ok, info = killswitch.disable()
+            self.state.journal.info("Kill switch: " + info)
         if key == "auto_restart":
             import sys
 
@@ -2252,6 +2275,7 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     incy = Incy(config.incy_exe, config.incy_port)
     telegram = TelegramBridge(config, journal, store.path.parent)
     state = UiState(store, config, journal, engine, scanner, incy, telegram)
+    killswitch.cleanup()
     api = Api(state)
     state.wizard_open = not bool(getattr(config, "wizard_done", False))
     state.apply_hotkeys()

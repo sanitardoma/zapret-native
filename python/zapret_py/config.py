@@ -122,6 +122,7 @@ class Config:
     start_minimized: bool = False
     start_bypass: bool = False
     stop_on_exit: bool = True
+    kill_switch: bool = False
     watchdog: bool = True
     watchdog_restarts: int = 3
     system_proxy: bool = False
@@ -258,6 +259,7 @@ CSHARP_FIELDS = {
     "StartMinimized": "start_minimized",
     "StartBypass": "start_bypass",
     "StopOnExit": "stop_on_exit",
+    "KillSwitch": "kill_switch",
     "Watchdog": "watchdog",
     "WatchdogRestarts": "watchdog_restarts",
     "SystemProxy": "system_proxy",

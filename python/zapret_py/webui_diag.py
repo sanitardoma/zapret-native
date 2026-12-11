@@ -1,6 +1,7 @@
 """Экраны «Диагностика» и «Журнал»: порт DiagnosticsScreen и JournalScreen."""
 from __future__ import annotations
 
+from . import killswitch, netinfo
 from . import webui_kit as k
 
 
@@ -60,6 +61,19 @@ def build_diagnostics(state) -> str:
 
     driver = state.driver_state
     add(_row(k.GREEN if driver.upper() == "RUNNING" else k.AMBER, "Драйвер WinDivert", driver))
+
+    dns_text = netinfo.dns_verdict(getattr(state, "doh_state", ""))
+    add(_row(k.GREEN if "DoH включён" in dns_text else k.AMBER, "DNS-утечка", dns_text))
+    ipv6_text = netinfo.ipv6_verdict(
+        bool(getattr(getattr(state, "incy", None), "running", False)))
+    add(_row(k.AMBER if "мимо" in ipv6_text else k.TEXT_MUTE, "IPv6-утечка", ipv6_text))
+    if killswitch.active():
+        add(_row(k.AMBER, "Kill switch", "активен — трафик заблокирован",
+                 "Снять блокировку", "killswitch_off"))
+    else:
+        add(_row(k.TEXT_MUTE, "Kill switch",
+                 "готов (включён в настройках)" if state.config.kill_switch
+                 else "выключен в настройках"))
 
     foreign = state.foreign_count
     add(_row(k.AMBER if foreign > 0 else k.TEXT_MUTE, "Чужие winws",
