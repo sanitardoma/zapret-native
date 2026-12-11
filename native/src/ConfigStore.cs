@@ -34,6 +34,11 @@ namespace ZapretNative
             get { return _revision; }
         }
 
+        /// <summary>Счётчики за сеанс: сколько предупреждений и ошибок увидел журнал.</summary>
+        public int Warnings { get; private set; }
+
+        public int Errors { get; private set; }
+
         public string FilePath
         {
             get { return _path; }
@@ -50,6 +55,8 @@ namespace ZapretNative
             {
                 _lines.Add(line);
                 if (_lines.Count > Limit) _lines.RemoveRange(0, _lines.Count - Limit);
+                if (level == "warn") Warnings++;
+                else if (level == "error") Errors++;
                 _revision++;
             }
             var lineHandler = LineAdded;

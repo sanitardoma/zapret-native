@@ -1098,6 +1098,13 @@ namespace ZapretNative
                 admin ? null : "Запустить от имени администратора", delegate { _window.RestartElevated(); }));
             stack.Children.Add(Block(1));
 
+            int errors = _app.Log.Errors;
+            int warnings = _app.Log.Warnings;
+            stack.Children.Add(Row(errors == 0 ? Theme.P.Green : Theme.P.Amber, "Ошибки за сеанс",
+                errors + " ошибок, " + warnings + " предупреждений",
+                "Открыть журнал", delegate { _window.Navigate("journal"); }));
+            stack.Children.Add(Block(1));
+
             bool installed = _app.Zapret.Installed;
             stack.Children.Add(Row(installed ? Theme.P.Green : Theme.P.Red, "Zapret",
                 installed ? _app.Zapret.Dir : "папка не найдена: " + _app.Zapret.Dir,

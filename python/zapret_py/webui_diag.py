@@ -31,6 +31,11 @@ def build_diagnostics(state) -> str:
              None if admin else "Запустить от имени администратора",
              None if admin else "restart_elevated"))
 
+    errors = getattr(state.journal, "errors", 0)
+    warnings = getattr(state.journal, "warnings", 0)
+    add(_row(k.GREEN if not errors else k.AMBER, "Ошибки за сеанс",
+             f"{errors} ошибок, {warnings} предупреждений", "Открыть журнал", "nav_journal"))
+
     installed = state.zapret_installed
     add(_row(k.GREEN if installed else k.RED, "Zapret",
              state.zapret_dir or "папка не найдена: " + state.zapret_dir,
