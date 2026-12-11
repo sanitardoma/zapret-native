@@ -69,6 +69,16 @@ def build_diagnostics(state) -> str:
     add(_row(k.AMBER if "мимо" in ipv6_text else k.TEXT_MUTE, "IPv6-утечка", ipv6_text))
     add(_row(k.GREEN if browserprobe.ok() else k.AMBER, "Проверка браузера",
              browserprobe.summary(), "Проверить браузер", "browser_probe"))
+    best = getattr(state.config, "best_presets", None) or {}
+    try:
+        from .behaviors import network_name
+
+        network = network_name()
+    except Exception:  # noqa: BLE001 - имя сети не критично
+        network = ""
+    if network and best.get(network):
+        add(_row(k.GREEN, "Лучший пресет для сети «" + network + "»", best[network],
+                 "Применить", "apply_best_preset"))
     target = behaviors.autostart_target()
     if target:
         stale = not __import__("pathlib").Path(target.strip('" ')).exists()
@@ -167,7 +177,8 @@ def build_diagnostics(state) -> str:
               k.m(k.ghost("Перезапустить Discord", a=k.act("restart_discord")), left=10),
               k.m(k.ghost("Проверить Discord через VPN", a=k.act("check_discord_route")), left=10),
               k.m(k.ghost("Остановить обход", a=k.act("stop_bypass")), left=10),
-              k.m(k.ghost("Папка данных", a=k.act("open_data_dir")), left=10)),
+              k.m(k.ghost("Папка данных", a=k.act("open_data_dir")), left=10),
+     k.m(k.ghost("Собрать отчёт", a=k.act("support_report")), left=10)),
         css_=k.st(display="flex", flex_direction="row", margin="14px 0 0"),
     )
     parts = [card, actions, k.small(

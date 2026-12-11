@@ -102,6 +102,8 @@ class Config:
     window_height: int = 780
     speed_history: list[dict[str, Any]] = field(default_factory=list)
     scan_history: list[dict[str, Any]] = field(default_factory=list)
+    health_days: list[dict[str, Any]] = field(default_factory=list)
+    best_presets: dict[str, str] = field(default_factory=dict)
     restart_discord_on_switch: bool = True
     rollback_on_worse: bool = True
     previous_preset: str = ""
@@ -310,6 +312,8 @@ CSHARP_FIELDS = {
     "WindowHeight": "window_height",
     "SpeedHistory": "speed_history",
     "ScanHistory": "scan_history",
+    "HealthDays": "health_days",
+    "BestPresets": "best_presets",
     "RestartDiscordOnSwitch": "restart_discord_on_switch",
     "RollbackOnWorse": "rollback_on_worse",
     "PreviousPreset": "previous_preset",

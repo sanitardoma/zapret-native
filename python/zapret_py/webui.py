@@ -301,6 +301,38 @@ class UiState:
             result.append((float(self.config.last_speed_mbps), when))
         return result
 
+    def record_health_day(self) -> None:
+        days = getattr(self.config, "health_days", None)
+        if not isinstance(days, list):
+            days = []
+            self.config.health_days = days
+        today = time.strftime("%Y-%m-%d")
+        day = next((item for item in days if item.get("date") == today), None)
+        if day is None:
+            day = {"date": today}
+            days.insert(0, day)
+        health = self.health()
+        day.update({
+            "ok": health["ok"], "total": health["total"], "speed": int(health["mbps"]),
+            "restarts": int(getattr(self, "_restarts", 0)), "errors": self.journal.errors,
+        })
+        del days[30:]
+
+    def health_days_summary(self) -> str:
+        days = getattr(self.config, "health_days", None) or []
+        if not days:
+            return "ещё нет данных"
+        parts = []
+        for item in days[:5]:
+            date = str(item.get("date", ""))
+            if len(date) >= 10:
+                date = date[8:10] + "." + date[5:7]
+            line = f"{date}: {item.get('ok', 0)}/{item.get('total', 4)}"
+            if item.get("speed"):
+                line += f" · {item['speed']} Мбит/с"
+            parts.append(line)
+        return " · ".join(parts)
+
     def remember_scan_result(self, preset: str) -> None:
         row = next((item for item in self.scan.results if item.preset.lower() == preset.lower()), None)
         if row is None:
@@ -316,6 +348,18 @@ class UiState:
             "ping": row.ping, "mbps": row.mbps, "stability": row.stability,
         })
         del history[10:]
+        try:
+            from .behaviors import network_name
+
+            name = network_name()
+            if name and preset:
+                best = getattr(self.config, "best_presets", None)
+                if not isinstance(best, dict):
+                    best = {}
+                    self.config.best_presets = best
+                best[name] = preset
+        except Exception:  # noqa: BLE001,S110 - имя сети не критично
+            pass
         self.save()
 
     def save(self) -> None:
@@ -779,6 +823,10 @@ class UiState:
         if now - self._last_watch < 0.9:
             return
         self._last_watch = now
+        if now - getattr(self, "_health_at", 0.0) > 600:
+            self._health_at = now
+            self.record_health_day()
+            self.save()
         try:
             self.ticker.tick()
         except Exception as error:  # noqa: BLE001 - тик не должен ронять окно
@@ -1219,6 +1267,32 @@ class Api:
         return started
 
     # --- настройки
+    def act_support_report(self) -> dict[str, Any]:
+        from . import support
+
+        path, error = support.create(self.state)
+        if path:
+            self.state.journal.info("Отчёт для поддержки: " + path)
+            try:
+                os.startfile(str(Path(path).parent))
+            except OSError:
+                pass
+        else:
+            self.state.journal.warn("Отчёт: " + error)
+        return {}
+
+    def act_apply_best_preset(self) -> dict[str, Any]:
+        from .behaviors import network_name
+
+        best = getattr(self.state.config, "best_presets", None) or {}
+        preset = best.get(network_name(), "")
+        if not preset:
+            return {"error": "для этой сети пресет ещё не сохранён"}
+        ok, error = self.state.start_preset(preset)
+        if ok:
+            self.state.journal.info("Лучший пресет для сети: " + preset)
+        return {"error": error, "render": ok}
+
     def act_autostart_repair(self) -> dict[str, Any]:
         from . import behaviors
 

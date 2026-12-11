@@ -136,6 +136,7 @@ def _build_health_card(state) -> str:
                       "Одна цифра: доступность, скорость, пинг и стабильность", None),
         k.el(score + k.m(text, left=14, top=2),
              css_=k.st(display="flex", flex_direction="row", align_items="flex-start")),
+        k.m(k.t("По дням: " + state.health_days_summary(), 11, k.c(k.TEXT_MUTE), k="healthDays"), top=8),
         k.small("Считается по последним проверкам, замеру скорости и стабильности пресета — без обращения к сети."),
     )
     return k.m(k.card(content, 18), bottom=14)

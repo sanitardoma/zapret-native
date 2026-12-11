@@ -5,7 +5,7 @@
 Telegram-мост, LAN-прокси, автоматизация и два интерфейса — **web (pywebview)**,
 повторяющий интерфейс C# один к одному, и **классический tkinter**.
 
-Версия: **0.5.13** · C#-версия 3.13.7 остаётся основной в [`native/`](../native/).
+Версия: **0.5.14** · C#-версия 3.13.7 остаётся основной в [`native/`](../native/).
 Правила переноса правок — в [PARITY.md](PARITY.md): сначала C#, потом Python.
 
 ![Web-интерфейс](docs/webui.png)
@@ -91,7 +91,7 @@ py -m zapret_py webui      # web (pywebview)
 
 Права администратора нужны только для `on`, `scan`, QUIC-блока и IPv6.
 
-Готовый exe: [preview-релиз python-v0.5.13](https://github.com/sanitardoma/zapret-native/releases/tag/python-v0.5.13)
+Готовый exe: [preview-релиз python-v0.5.14](https://github.com/sanitardoma/zapret-native/releases/tag/python-v0.5.14)
 (`ZapretPython.exe` + `SHA256SUMS-python.txt`; сборка — `python\build.ps1 -Exe`).
 
 ## Команды CLI
@@ -144,7 +144,7 @@ python -m pytest -q --basetemp=.tmp\pt
 python -m ruff check zapret_py tests webui
 ```
 
-**146 тестов**: ядро, стресс (потоки, LAN-прокси, журнал, конфиг), поведение, web-UI
+**150 тестов**: ядро, стресс (потоки, LAN-прокси, журнал, конфиг), поведение, web-UI
 (шесть экранов, действия, палитра, мастер), системные инструменты (MTU, версии, DoH,
 ipset, распаковка и перенос списков при обновлении zapret), скрытый запуск процессов
 (без окон консоли и без `tasklist`). Плюс `ruff` без замечаний.
