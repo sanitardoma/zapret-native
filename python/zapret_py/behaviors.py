@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 
@@ -58,9 +59,11 @@ def anti_cheat_hits(list_text: str, running: set[str]) -> list[str]:
     return [name for name in wanted if any(name == item or name in item for item in running)]
 
 
-TASK_NAME = "ZapretNative"
+# Имена задач и ключа Run отличаются от C#-версии: обе программы могут стоять рядом
+# и не должны перезаписывать автозапуск друг друга.
+TASK_NAME = "ZapretPy"
 WATCHDOG_TASK = TASK_NAME + ".Ensure"
-RUN_KEY = "ZapretNative"
+RUN_KEY = "ZapretPy"
 
 
 def autostart_command() -> str:
@@ -210,7 +213,9 @@ class Ticker:
         self.start_preset = start_preset or self._engine_start
         self._schedule_state: bool | None = None
         self._last_network = ""
+        self._last_network_at = 0.0
         self._last_fingerprint = ""
+        self._speed_testing = False
         self._anti_paused = False
         self._last_speed_at = 0.0
 
@@ -258,6 +263,12 @@ class Ticker:
     def _network(self, now: dt.datetime) -> list[str]:
         if not self.config.net_profiles_enabled:
             return []
+        # Имя сети не меняется чаще раза в 30 с; без кэша каждый тик запускал netsh
+        # (~100 мс) — лишняя нагрузка и задержка обновления окна.
+        stamp = now.timestamp()
+        if self._last_network_at and stamp - self._last_network_at < 30:
+            return []
+        self._last_network_at = stamp
         name = self.network_probe()
         if name == self._last_network:
             return []
@@ -327,21 +338,37 @@ class Ticker:
         stamp = now.timestamp()
         if self._last_speed_at and stamp - self._last_speed_at < interval:
             return []
+        if self._speed_testing:
+            return []
         self._last_speed_at = stamp
-        mbps = float(self.speed_probe())
-        self.config.last_speed_mbps = int(mbps)
-        self.config.last_speed_at = time.time()
-        history = getattr(self.config, "speed_history", None)
-        if not isinstance(history, list):
-            history = []
-            self.config.speed_history = history
-        history.insert(0, {"mbps": int(mbps), "ping": 0, "at": time.time()})
-        del history[40:]
-        if mbps < self.config.speed_watch_min_mbps and self.engine.running:
-            self.journal.warn(
-                f"Сторож скорости: {mbps:.1f} Мбит/с < {self.config.speed_watch_min_mbps} — перезапускаю пресет"
-            )
-            self.engine.stop()
-            self.start_preset(self.config.preset)
-            return ["speed:restart"]
-        return []
+        self._speed_testing = True
+        threading.Thread(target=self._speed_measure, daemon=True).start()
+        return ["speed:start"]
+
+    def _speed_measure(self) -> None:
+        """Замер скорости в фоне: тик не должен ждать до 10 секунд (как Task в C#)."""
+        try:
+            mbps = float(self.speed_probe())
+            self.config.last_speed_mbps = int(mbps)
+            self.config.last_speed_at = time.time()
+            history = getattr(self.config, "speed_history", None)
+            if not isinstance(history, list):
+                history = []
+                self.config.speed_history = history
+            history.insert(0, {"mbps": int(mbps), "ping": 0, "at": time.time()})
+            del history[40:]
+            if mbps <= 0:
+                self.journal.warn("Сторож скорости: замер не удался")
+                return
+            if mbps < self.config.speed_watch_min_mbps and self.engine.running:
+                self.journal.warn(
+                    f"Сторож скорости: {mbps:.1f} Мбит/с < {self.config.speed_watch_min_mbps} — "
+                    f"перезапускаю пресет")
+                self.engine.stop()
+                self.start_preset(self.config.preset)
+                return
+            self.journal.info(f"Сторож скорости: {mbps:.1f} Мбит/с — норма")
+        except Exception as error:  # noqa: BLE001 - замер не должен ронять поток
+            self.journal.warn(f"Сторож скорости: {error}")
+        finally:
+            self._speed_testing = False

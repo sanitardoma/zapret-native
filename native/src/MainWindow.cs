@@ -733,10 +733,20 @@ namespace ZapretNative
 
         public void Rebuild()
         {
+            // Пересборка экрана не должна сбрасывать прокрутку: после тумблера в настройках
+            // страница остаётся на том же месте.
+            double offset = 0;
+            var oldScroll = _content == null ? null : _content.Content as ScrollViewer;
+            if (oldScroll != null) offset = oldScroll.VerticalOffset;
             _screen = CreateScreen(_key);
             if (_screen == null) return;
             _content.Content = _screen.Build();
             RefreshStatus();
+            if (offset > 0)
+            {
+                var newScroll = _content.Content as ScrollViewer;
+                if (newScroll != null) newScroll.ScrollToVerticalOffset(offset);
+            }
         }
 
         private IScreen CreateScreen(string key)

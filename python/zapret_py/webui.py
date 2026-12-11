@@ -1028,6 +1028,10 @@ class Api:
             self.state.journal.error(f"Действие {name}: {error}")
             return {"error": str(error)}
         if isinstance(result, dict):
+            # Переход на другой экран и оверлеи начинают с верха, остальные действия
+            # (тумблеры, поля) сохраняют прокрутку, иначе страница прыгает наверх.
+            if name in {"nav", "show_palette", "palette_run"} or name.startswith("wizard_"):
+                result.setdefault("reset_scroll", True)
             return result
         return {}
 
@@ -2169,6 +2173,35 @@ def _demo_state(screen: str = "home") -> UiState:
     return state
 
 
+def _install_crash_log(folder: Path):
+    """Файл аварий: windowed-exe без консоли иначе теряет traceback потоков."""
+    import faulthandler
+    import threading
+    import traceback
+
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        stream = (folder / "crash.log").open("a", encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        faulthandler.enable(stream, all_threads=True)
+    except (OSError, ValueError):
+        pass
+
+    def hook(exc_type, exc, tb):
+        traceback.print_exception(exc_type, exc, tb, file=stream)
+        stream.flush()
+
+    def thread_hook(args):
+        traceback.print_exception(args.exc_type, args.exc_value, args.exc_traceback, file=stream)
+        stream.flush()
+
+    sys.excepthook = hook
+    threading.excepthook = thread_hook
+    return stream
+
+
 def _compose(state: UiState) -> str:
     """Собрать дерево окна: экран плюс оверлей (мастер или палитра)."""
     builder = screens.BUILDERS.get(state.screen, screens.build_dashboard)
@@ -2201,6 +2234,14 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     from .telegram import TelegramBridge
 
     store = ConfigStore(config_path)
+    _install_crash_log(store.path.parent)
+    from .winproc import acquire_single_instance, focus_existing_window
+
+    single_instance = acquire_single_instance()
+    if single_instance is None:
+        focus_existing_window()
+        print("Запрет уже запущен — окно показано")
+        return 0
     config = store.load()
     if zapret_dir:
         config.zapret_dir = zapret_dir

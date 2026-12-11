@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import time
 from pathlib import Path
 
 from zapret_py import updateguard, winproc
@@ -56,7 +57,10 @@ def test_speed_watch_restart_uses_injected_starter() -> None:
                     network_probe=lambda: "test", start_preset=starter)
     ticker._last_speed_at = 0.0
     actions = ticker.tick()
-    assert "speed:restart" in actions
+    assert "speed:start" in actions
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not started:
+        time.sleep(0.02)
     assert started
 
 

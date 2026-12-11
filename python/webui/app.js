@@ -128,7 +128,7 @@
         return res;
       }
       if (res && res.render) {
-        await render(false);
+        await render(!(res && res.reset_scroll));
       } else if (res && res.keep_scroll) {
         await render(true);
       }

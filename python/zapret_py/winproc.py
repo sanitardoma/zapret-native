@@ -162,3 +162,37 @@ def terminate_names(names) -> int:
             if terminate(pid):
                 count += 1
     return count
+
+
+ERROR_ALREADY_EXISTS = 183
+
+
+def acquire_single_instance(name: str = "Local\\ZapretPy.Single"):
+    """Создать мьютекс одного экземпляра; None — программа уже запущена."""
+    if os.name != "nt":
+        return 1
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    handle = kernel32.CreateMutexW(None, False, name)
+    if not handle:
+        return 1
+    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+        return None
+    return handle
+
+
+def focus_existing_window(title: str = "Запрет — обход блокировок") -> bool:
+    """Показать и поднять окно уже запущенного экземпляра."""
+    if os.name != "nt":
+        return False
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    handle = user32.FindWindowW(None, title)
+    if not handle:
+        return False
+    user32.ShowWindow(ctypes.c_void_p(handle), 9)
+    user32.SetForegroundWindow(ctypes.c_void_p(handle))
+    return True

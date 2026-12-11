@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import time
 
 from zapret_py.behaviors import Ticker, anti_cheat_hits, in_schedule_window, parse_time
 from zapret_py.config import Config, config_from_csharp
@@ -90,7 +91,10 @@ def test_ticker_speed_watch() -> None:
     engine.running = True
     ticker = Ticker(config, engine, Journal(), speed_probe=lambda: 5.0)
     actions = ticker.tick(dt.datetime(2026, 12, 8, 12, 0))
-    assert "speed:restart" in actions
+    assert "speed:start" in actions
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and engine.stops == 0:
+        time.sleep(0.02)
     assert engine.stops == 1
     assert engine.starts == [config.preset]
     assert config.last_speed_mbps == 5

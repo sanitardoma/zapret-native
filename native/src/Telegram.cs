@@ -425,7 +425,10 @@ namespace ZapretNative
             }
             try
             {
-                File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "tg-ws-proxy.log"),
+                var path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "tg-ws-proxy.log");
+                var info = new FileInfo(path);
+                if (info.Exists && info.Length > 512 * 1024) File.Delete(path);
+                File.AppendAllText(path,
                     DateTime.Now.ToString("HH:mm:ss") + " " + text + "\r\n", new UTF8Encoding(false));
             }
             catch

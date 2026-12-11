@@ -651,7 +651,7 @@ namespace ZapretNative
     /// <summary>Общее состояние приложения: настройки, журнал, движки.</summary>
     public sealed class App
     {
-        public const string Version = "3.13.3";
+        public const string Version = "3.13.4";
 
         public readonly AppConfig Cfg;
         public readonly ConfigStore Store;
@@ -685,6 +685,10 @@ namespace ZapretNative
         private bool _antiPaused;
         private bool? _scheduleState;
         private volatile bool _configLocked;
+        private readonly object _saveGate = new object();
+        private DateTime _lastSaveAt = DateTime.MinValue;
+        private bool _savePending;
+        private System.Threading.Timer _saveTimer;
         public readonly LanProxy Lan;
 
         public App(ConfigStore store, bool elevated, bool safeMode)
@@ -822,12 +826,61 @@ namespace ZapretNative
             Task.Factory.StartNew(delegate { DiscordClient.Restart(Log); }, TaskScheduler.Default);
         }
 
+        /// <summary>Сохранить настройки: быстрые подряд изменения склеиваются в одну запись.</summary>
         public void Save()
         {
             if (_configLocked) return;
-            SaveFailed = !Store.Save(Cfg);
-            if (!SaveFailed) ConfigHistory.Capture(Store.ConfigPath, Store.DataDir);
-            if (SaveFailed) Log.Warn("Не удалось сохранить настройки: config.json занят или диск недоступен");
+            if ((DateTime.Now - _lastSaveAt).TotalMilliseconds >= 250)
+            {
+                SaveNow();
+                return;
+            }
+            ScheduleSave();
+        }
+
+        private void ScheduleSave()
+        {
+            lock (_saveGate)
+            {
+                _savePending = true;
+                if (_saveTimer == null)
+                {
+                    _saveTimer = new System.Threading.Timer(delegate { FlushSave(); }, null, 250,
+                        System.Threading.Timeout.Infinite);
+                }
+                else
+                {
+                    _saveTimer.Change(250, System.Threading.Timeout.Infinite);
+                }
+            }
+        }
+
+        private void FlushSave()
+        {
+            lock (_saveGate)
+            {
+                if (!_savePending) return;
+                _savePending = false;
+            }
+            SaveNow();
+        }
+
+        /// <summary>Записать настройки немедленно (выход, перезапуск, критичные действия).</summary>
+        public void SaveNow()
+        {
+            if (_configLocked) return;
+            _lastSaveAt = DateTime.Now;
+            try
+            {
+                SaveFailed = !Store.Save(Cfg);
+                if (!SaveFailed) ConfigHistory.Capture(Store.ConfigPath, Store.DataDir);
+                if (SaveFailed) Log.Warn("Не удалось сохранить настройки: config.json занят или диск недоступен");
+            }
+            catch (Exception ex)
+            {
+                SaveFailed = true;
+                Log.Warn("Сохранение настроек: " + ex.Message);
+            }
         }
 
         /// <summary>Сохранение заблокировано после импорта настроек до перезапуска.</summary>
@@ -1866,7 +1919,7 @@ namespace ZapretNative
                         }
                     }
                 }
-                Save();
+                SaveNow();
             }
             catch (Exception ex)
             {
