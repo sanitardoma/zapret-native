@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -19,6 +21,7 @@ namespace ZapretNative
         private TextBlock _status;
         private Border _next;
         private Border _back;
+        private Border _download;
         private TextBlock _nextText;
 
         public WizardWindow(App app)
@@ -89,6 +92,11 @@ namespace ZapretNative
             pick.Margin = new Thickness(0, 16, 0, 0);
             pick.HorizontalAlignment = HorizontalAlignment.Left;
             content.Children.Add(pick);
+            // Скачивание избавляет от поиска архива вручную: берём последний релиз zapret.
+            _download = Ui.Ghost("Скачать zapret", delegate { DownloadZapret(); });
+            _download.Margin = new Thickness(0, 8, 0, 0);
+            _download.HorizontalAlignment = HorizontalAlignment.Left;
+            content.Children.Add(_download);
             var folder = Ui.Ghost("Открыть папку данных", delegate { Kit.OpenPath(_app.Store.DataDir); });
             folder.Margin = new Thickness(0, 8, 0, 0);
             folder.HorizontalAlignment = HorizontalAlignment.Left;
@@ -124,6 +132,46 @@ namespace ZapretNative
                     Finish(false);
                 }
             };
+        }
+
+        /// <summary>Скачать последний zapret с GitHub и сразу подключить папку.</summary>
+        private void DownloadZapret()
+        {
+            if (_download == null) return;
+            _download.Background = Theme.P.Hover;
+            _status.Text = "Скачиваю последний zapret с GitHub…";
+            string current = _app.Cfg.ZapretDir;
+            if (string.IsNullOrEmpty(current))
+            {
+                var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Zapret");
+                Directory.CreateDirectory(root);
+                current = Path.Combine(root, "zapret");
+            }
+            Task.Factory.StartNew(delegate
+            {
+                string error;
+                var target = ZapretUpdater.DownloadAndPrepare(current, out error, delegate (string message) { });
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (_download != null) _download.Background = Brushes.Transparent;
+                    if (string.IsNullOrEmpty(target))
+                    {
+                        _status.Text = "Не удалось скачать: " + (string.IsNullOrEmpty(error) ? "неизвестная ошибка" : error);
+                        return;
+                    }
+                    _app.Cfg.ZapretDir = target;
+                    _app.Cfg.Presets.Clear();
+                    _app.Cfg.Presets.AddRange(_app.Zapret.ScanPresets());
+                    if (_app.Cfg.Presets.Count > 0 && !_app.Cfg.Presets.Contains(_app.Cfg.Preset))
+                    {
+                        _app.Cfg.Preset = _app.Cfg.Presets.Contains("general.bat") ? "general.bat" : _app.Cfg.Presets[0];
+                    }
+                    _app.SaveNow();
+                    _app.Log.Info("Zapret скачан: " + target + " (версия " + ZapretUpdater.LocalVersion(target) + ")");
+                    Render();
+                    _status.Text = "Установлено: " + target + " · версия " + ZapretUpdater.LocalVersion(target);
+                }));
+            }, TaskCreationOptions.LongRunning);
         }
 
         private void ChooseFolder()

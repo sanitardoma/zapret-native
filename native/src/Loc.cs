@@ -41,6 +41,7 @@ namespace ZapretNative
             { "Настройки", "Settings" },
             { "Свернуть в трей", "Minimize to tray" },
             { "Выход", "Quit" },
+            { "Скачать zapret", "Download zapret" },
             // заголовки экранов
             { "Схема подключения и проверки", "Connection diagram and checks" },
             { "Сервисы, игры и стримы: что включает профиль", "Services, games and streams: what a profile enables" },
