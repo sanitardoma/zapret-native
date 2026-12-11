@@ -26,8 +26,7 @@ def _section(title: str, hint: str | None, content: str) -> str:
 
 
 def build_settings(state) -> str:
-    return k.col(
-        0,
+    sections = [
         _section("Соединение", "Какой путь использовать по умолчанию", _mode_rows(state)),
         _section("Обход DPI", "Папка zapret и пресет", _bypass_rows(state)),
         _section("Стабильность", "Поведение при сбоях и завершении", _stability_rows(state)),
@@ -37,7 +36,17 @@ def build_settings(state) -> str:
         _section("Автозапуск", "Старт вместе с Windows", _autostart_rows(state)),
         _section("Программа", "Версия и файлы", _program_rows(state)),
         _section("Расширенные", "VPN, Telegram и данные", _advanced_rows(state)),
+    ]
+    search = k.el(
+        '<input id="settings-search" type="text" autocomplete="off" '
+        'placeholder="Поиск по настройкам" '
+        'style="width:100%;box-sizing:border-box;background:' + k.c(k.RAISED) +
+        ';border:1px solid ' + k.c(k.BORDER) + ';border-radius:10px;padding:10px 12px;color:' +
+        k.c(k.TEXT) + ';font-size:13px;outline:none">',
+        css_=k.st(margin="0 0 12px 0"),
     )
+    wrapped = ["<div data-settings-section>" + section + "</div>" for section in sections]
+    return k.col(0, search, *wrapped)
 
 
 def _mode_rows(state) -> str:

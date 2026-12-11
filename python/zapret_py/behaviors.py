@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 import subprocess
 import threading
 import time
@@ -372,3 +373,31 @@ class Ticker:
             self.journal.warn(f"Сторож скорости: {error}")
         finally:
             self._speed_testing = False
+
+def autostart_target() -> str:
+    """Где сейчас автозапуск: ключ Run или задача планировщика."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", 0,
+                            winreg.KEY_READ) as key:
+            value, _ = winreg.QueryValueEx(key, RUN_KEY)
+            if value:
+                return str(value)
+    except OSError:
+        pass
+    completed = run_hidden(["schtasks", "/Query", "/TN", TASK_NAME, "/XML"], timeout=20)
+    text = (getattr(completed, "stdout", b"") or b"")
+    if isinstance(text, bytes):
+        text = text.decode("cp866", "replace")
+    match = re.search(r"<Command>(.*?)</Command>", text, re.IGNORECASE | re.DOTALL)
+    return match.group(1).strip() if match else ""
+
+
+def repair_autostart(exe_path: str) -> tuple[bool, str]:
+    """Переписать автозапуск на текущий путь (после переноса папки)."""
+    mode = autostart_mode()
+    if mode == "none":
+        return True, "автозапуск выключен"
+    ok = apply_autostart(True, exe_path, autostart_at_boot() if mode == "task" else False)
+    return ok, "автозапуск обновлён" if ok else "не удалось обновить автозапуск"

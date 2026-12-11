@@ -261,3 +261,42 @@
     }, 900);
   }
 })();
+
+  // Клавиатура: элементы с data-a получают tabindex и срабатывают по Enter/Space.
+  function armKeyboard() {
+    var nodes = document.querySelectorAll('[data-a]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') continue;
+      if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+    }
+  }
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    var target = event.target;
+    if (!target || !target.closest) return;
+    if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
+    var el = target.closest('[data-a]');
+    if (!el) return;
+    event.preventDefault();
+    el.click();
+  });
+
+  // Поиск по настройкам: скрываем секции без совпадения.
+  document.addEventListener('input', function (event) {
+    if (!event.target || event.target.id !== 'settings-search') return;
+    var query = String(event.target.value || '').toLowerCase();
+    var sections = document.querySelectorAll('[data-settings-section]');
+    for (var i = 0; i < sections.length; i++) {
+      var text = String(sections[i].textContent || '').toLowerCase();
+      sections[i].style.display = (!query || text.indexOf(query) >= 0) ? '' : 'none';
+    }
+  });
+
+  var keyboardTimer = null;
+  var keyboardObserver = new MutationObserver(function () {
+    clearTimeout(keyboardTimer);
+    keyboardTimer = setTimeout(armKeyboard, 60);
+  });
+  keyboardObserver.observe(document.body, { childList: true, subtree: true });

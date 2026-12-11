@@ -1,7 +1,7 @@
 """Экраны «Диагностика» и «Журнал»: порт DiagnosticsScreen и JournalScreen."""
 from __future__ import annotations
 
-from . import browserprobe, killswitch, netinfo
+from . import behaviors, browserprobe, killswitch, netinfo
 from . import webui_kit as k
 
 
@@ -69,6 +69,11 @@ def build_diagnostics(state) -> str:
     add(_row(k.AMBER if "мимо" in ipv6_text else k.TEXT_MUTE, "IPv6-утечка", ipv6_text))
     add(_row(k.GREEN if browserprobe.ok() else k.AMBER, "Проверка браузера",
              browserprobe.summary(), "Проверить браузер", "browser_probe"))
+    target = behaviors.autostart_target()
+    if target:
+        stale = not __import__("pathlib").Path(target.strip('" ')).exists()
+        add(_row(k.AMBER if stale else k.TEXT_MUTE, "Автозапуск", target,
+                 "Починить" if stale else None, "autostart_repair" if stale else None))
     if killswitch.active():
         add(_row(k.AMBER, "Kill switch", "активен — трафик заблокирован",
                  "Снять блокировку", "killswitch_off"))

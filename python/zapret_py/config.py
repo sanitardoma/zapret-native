@@ -354,3 +354,64 @@ def config_from_csharp(data: dict) -> Config:
         return Config(**values)
     except (TypeError, ValueError):
         return Config()
+
+
+def normalize(config: Config) -> bool:
+    """Привести конфиг к допустимым значениям (как C# ConfigStore.Normalize)."""
+    changed = False
+
+    def clamp(name: str, low: int, high: int, default: int | None = None) -> None:
+        nonlocal changed
+        try:
+            value = int(getattr(config, name))
+        except (TypeError, ValueError):
+            value = default if default is not None else low
+        if value < low:
+            value = low
+        elif value > high:
+            value = high
+        if value != getattr(config, name):
+            setattr(config, name, value)
+            changed = True
+
+    clamp("check_timeout", 1, 60, 6)
+    clamp("scan_runs", 1, 5, 2)
+    clamp("watchdog_restarts", 0, 10, 3)
+    clamp("speed_watch_minutes", 1, 1440, 10)
+    clamp("window_width", 1000, 4000, 1180)
+    clamp("window_height", 660, 3000, 780)
+
+    # scan_candidates = 0 значит «все кандидаты» — допустимо; иначе 1..64.
+    candidates = int(config.scan_candidates or 0)
+    if candidates != 0 and not 1 <= candidates <= 64:
+        config.scan_candidates = 64 if candidates > 64 else 1
+        changed = True
+
+    # Mtu = 0 значит «авто» — это допустимо; иначе 576..1500.
+    mtu = int(config.mtu or 0)
+    if mtu != 0 and (mtu < 576 or mtu > 1500):
+        config.mtu = 576 if mtu < 576 else 1500
+        changed = True
+    # Порт вне диапазона — не «обрезаем», а возвращаем стандартный (как в C#).
+    port = int(config.incy_port or 0)
+    if port < 1 or port > 65535:
+        config.incy_port = 10808
+        changed = True
+
+    if config.theme not in ("dark", "light"):
+        config.theme = "dark"
+        changed = True
+    if config.lang not in ("ru", "en"):
+        config.lang = "ru"
+        changed = True
+    if config.scenario not in ("auto", "games", "stream", "max", "browser"):
+        config.scenario = "auto"
+        changed = True
+    if config.browser_vpn_mode not in ("off", "selected", "all"):
+        config.browser_vpn_mode = "off"
+        changed = True
+    preset = str(config.preset or "")
+    if "\\" in preset or "/" in preset or ".." in preset:
+        config.preset = ""
+        changed = True
+    return changed

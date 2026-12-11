@@ -23,7 +23,7 @@ from . import webui_kit as k
 from . import webui_screens as screens
 from . import webui_shell as shell
 from .checks import run_checks
-from .config import Config, ConfigStore
+from .config import Config, ConfigStore, normalize
 from .engine import ZapretEngine, is_admin
 from .health import health_breakdown, health_label, health_score
 from .journal import Journal
@@ -767,6 +767,15 @@ class UiState:
     def periodic(self) -> None:
         """Аналог App.Watch(): расписание, сети, отпечаток, античит, сторожа."""
         now = time.monotonic()
+        gap = now - getattr(self, "_last_tick_at", now)
+        self._last_tick_at = now
+        if gap > 120:
+            self.journal.info("Похоже, система просыпалась: обновляю сеть и настройки")
+            self._cache.clear()
+            if self.config.start_bypass and not self.engine.running and self.elevated:
+                preset = self.config.preset or self.scenario_preset(self.config.scenario)
+                if preset:
+                    threading.Thread(target=self.start_preset, args=(preset,), daemon=True).start()
         if now - self._last_watch < 0.9:
             return
         self._last_watch = now
@@ -1210,6 +1219,13 @@ class Api:
         return started
 
     # --- настройки
+    def act_autostart_repair(self) -> dict[str, Any]:
+        from . import behaviors
+
+        _ok, info = behaviors.repair_autostart(sys.executable)
+        self.state.journal.info("Автозапуск: " + info)
+        return {"render": True}
+
     def act_browser_vpn(self, current: str, direction: int) -> dict[str, Any]:
         modes = browserproxy.MODES
         index = modes.index(current) if current in modes else 0
@@ -2326,10 +2342,15 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
         print("Запрет уже запущен — окно показано")
         return 0
     config = store.load()
+    normalized = normalize(config)
+    if normalized:
+        store.save(config)
     if zapret_dir:
         config.zapret_dir = zapret_dir
     loc.set_lang(config.lang)
     journal = Journal(store.path.parent / "zapret-py.log")
+    if normalized:
+        journal.info("Конфиг проверен: значения приведены к допустимым")
     engine = ZapretEngine(config, journal, store.path.parent)
     scanner = Scanner(engine, config, journal)
     incy = Incy(config.incy_exe, config.incy_port)
