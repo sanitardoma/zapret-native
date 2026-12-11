@@ -42,6 +42,8 @@ namespace ZapretNative
             { "Свернуть в трей", "Minimize to tray" },
             { "Выход", "Quit" },
             { "Скачать zapret", "Download zapret" },
+            { "Kill switch: блокировать трафик, если обход упал", "Kill switch: block traffic if bypass fails" },
+            { "Снять блокировку", "Remove block" },
             // заголовки экранов
             { "Схема подключения и проверки", "Connection diagram and checks" },
             { "Сервисы, игры и стримы: что включает профиль", "Services, games and streams: what a profile enables" },

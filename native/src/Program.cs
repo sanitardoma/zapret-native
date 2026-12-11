@@ -147,6 +147,7 @@ namespace ZapretNative
             };
 
             var state = new App(store, elevated, safeMode);
+            if (!isSelfTest) KillSwitch.Cleanup();
             Theme.Set(!string.Equals(state.Cfg.Theme, "light", StringComparison.OrdinalIgnoreCase));
             var window = new MainWindow(state);
             _window = window;

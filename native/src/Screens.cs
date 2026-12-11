@@ -1149,6 +1149,21 @@ namespace ZapretNative
             stack.Children.Add(Row(driverOk ? Theme.P.Green : Theme.P.Amber, "Драйвер WinDivert", driver, null, null));
             stack.Children.Add(Block(1));
 
+            bool killActive = KillSwitch.Active();
+            stack.Children.Add(Row(killActive ? Theme.P.Amber : Theme.P.TextMute, "Kill switch",
+                killActive
+                    ? "активен — трафик заблокирован"
+                    : (_app.Cfg.KillSwitch ? "готов (включён в настройках)" : "выключен в настройках"),
+                killActive ? "Снять блокировку" : null,
+                killActive ? (Action)delegate
+                {
+                    string info;
+                    KillSwitch.Disable(out info);
+                    _app.Log.Info("Kill switch: " + info);
+                    _window.Rebuild();
+                } : null));
+            stack.Children.Add(Block(1));
+
             string dnsVerdict = LeakCheck.DnsVerdict();
             bool dohOn = dnsVerdict.IndexOf("DoH включён", StringComparison.OrdinalIgnoreCase) >= 0;
             stack.Children.Add(Row(dohOn ? Theme.P.Green : Theme.P.Amber, "DNS-утечка", dnsVerdict,
@@ -1628,6 +1643,20 @@ namespace ZapretNative
             {
                 _app.Cfg.StopOnExit = value;
                 _app.Save();
+            }));
+            stack.Children.Add(SwitchRow("Kill switch: блокировать трафик, если обход упал",
+                "Аварийная мера: при неудачном запуске обхода внешняя сеть блокируется, LAN остаётся. Правила снимаются при остановке обхода и выходе.",
+                _app.Cfg.KillSwitch, delegate (bool value)
+            {
+                _app.Cfg.KillSwitch = value;
+                _app.Save();
+                if (!value)
+                {
+                    string info;
+                    KillSwitch.Disable(out info);
+                    _app.Log.Info("Kill switch: " + info);
+                }
+                _window.Rebuild();
             }));
             stack.Children.Add(SwitchRow("Следить за winws2 и перезапускать", _app.Cfg.Watchdog, delegate (bool value)
             {

@@ -999,4 +999,64 @@ namespace ZapretNative
             return vpnRunning ? list + " — IPv6 идёт мимо туннеля" : list + " — IPv6 включён";
         }
     }
+
+    /// <summary>
+    /// Аварийная блокировка трафика: включается только если пользователь сам включил
+    /// kill switch и обход не запустился. LAN и loopback остаются доступны. Правила
+    /// снимаются при старте программы, обычной остановке обхода и выходе.
+    /// </summary>
+    public static class KillSwitch
+    {
+        private const string BlockRule = "ZapretKillSwitchBlock";
+        private const string AllowLan = "ZapretKillSwitchAllowLan";
+        private const string AllowLoop = "ZapretKillSwitchAllowLoop";
+
+        /// <summary>Активна ли блокировка (правило существует).</summary>
+        public static bool Active()
+        {
+            string output;
+            return ConfigStore.RunTool("netsh.exe", "advfirewall firewall show rule name=" + BlockRule, out output) &&
+                   output.IndexOf(BlockRule, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>Включить блокировку: разрешить loopback и LAN, затем блокировать остальное.</summary>
+        public static bool Enable(out string info)
+        {
+            info = "";
+            string output = "";
+            Disable(out output);
+            bool ok = Run("advfirewall firewall add rule name=" + AllowLoop +
+                          " dir=out action=allow remoteip=127.0.0.1,::1 profile=any enable=yes", out output) &&
+                      Run("advfirewall firewall add rule name=" + AllowLan +
+                          " dir=out action=allow remoteip=localsubnet profile=any enable=yes", out output) &&
+                      Run("advfirewall firewall add rule name=" + BlockRule +
+                          " dir=out action=block profile=any enable=yes", out output);
+            info = ok ? "трафик заблокирован (LAN и loopback разрешены)" : "не удалось включить: " + (output ?? "").Trim();
+            return ok;
+        }
+
+        /// <summary>Снять блокировку и удалить все наши правила.</summary>
+        public static bool Disable(out string info)
+        {
+            string output = "";
+            foreach (var name in new string[] { BlockRule, AllowLan, AllowLoop })
+            {
+                Run("advfirewall firewall delete rule name=" + name, out output);
+            }
+            info = "правила kill switch сняты";
+            return true;
+        }
+
+        /// <summary>Убрать правила, оставшиеся после прошлого падения.</summary>
+        public static void Cleanup()
+        {
+            string info;
+            Disable(out info);
+        }
+
+        private static bool Run(string arguments, out string output)
+        {
+            return ConfigStore.RunTool("netsh.exe", arguments, out output);
+        }
+    }
 }

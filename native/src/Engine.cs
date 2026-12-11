@@ -948,6 +948,7 @@ namespace ZapretNative
             task.ContinueWith(delegate
             {
                 _restarts = 0;
+                ClearKillSwitch();
                 Save();
                 Log.Info("Обход DPI выключен");
             }, TaskScheduler.Default);
@@ -973,6 +974,7 @@ namespace ZapretNative
                     if (Zapret.Start(preset, out error))
                     {
                         Cfg.Preset = preset;
+                        ClearKillSwitch();
                         Save();
                         return;
                     }
@@ -982,9 +984,23 @@ namespace ZapretNative
                     Log.Warn("Окружение: " + repair);
                 }
                 Log.Error("Обход DPI не запущен: " + error);
+                if (Cfg.KillSwitch && Elevated)
+                {
+                    string killInfo;
+                    if (KillSwitch.Enable(out killInfo))
+                    {
+                        Log.Warn("Kill switch: " + killInfo);
+                        Notify("Kill switch", "Обход не запустился — трафик заблокирован. Включите обход или снимите блокировку в диагностике.");
+                    }
+                    else
+                    {
+                        Log.Warn("Kill switch: " + killInfo);
+                    }
+                }
                 return;
             }
             Cfg.Preset = preset;
+            ClearKillSwitch();
             Save();
         }
 
@@ -1162,6 +1178,16 @@ namespace ZapretNative
             Cfg.Preset = preset;
             Save();
             if (Zapret.Running && Elevated) StartPresetAsync(preset);
+        }
+
+        /// <summary>Снять аварийную блокировку трафика, если она была включена.</summary>
+        private void ClearKillSwitch()
+        {
+            if (!Cfg.KillSwitch) return;
+            if (!KillSwitch.Active()) return;
+            string info;
+            KillSwitch.Disable(out info);
+            Log.Info("Kill switch: " + info);
         }
 
         /// <summary>Запомнить текущий пресет для текущей сети.</summary>

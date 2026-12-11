@@ -105,6 +105,7 @@ namespace ZapretNative
         public int SpeedTestBytes { get; set; }
         public DateTime LastScanAt { get; set; }
         public bool StopOnExit { get; set; }
+        public bool KillSwitch { get; set; }
         public bool Watchdog { get; set; }
         public int WatchdogRestarts { get; set; }
         public int CheckTimeoutSeconds { get; set; }
