@@ -1,14 +1,20 @@
-# Запрет — нативная оболочка обхода DPI для Windows
+# Запрет — обход блокировок DPI для Windows
 
 [![build](https://github.com/sanitardoma/zapret-native/actions/workflows/build.yml/badge.svg)](../../actions)
-[![release](https://img.shields.io/badge/version-3.13.3-2ea043)](../../releases)
+[![python](https://img.shields.io/badge/python-0.5.17-2ea043)](../../releases)
+[![csharp](https://img.shields.io/badge/c%23-3.13.9-555)](native/)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4)](#требования)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Нативное приложение (C#/WPF, `ZapretNative.exe`) для управления обходом DPI на базе
-[zapret](https://github.com/Flowseal/zapret-discord-youtube), VPN-клиентом INCY и
-Telegram-мостом [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy). Всё работает
-локально: без аккаунтов, облака и телеметрии.
+Обход блокировок DPI на Windows на базе [zapret](https://github.com/Flowseal/zapret-discord-youtube)
+(winws2), VPN-клиента INCY и Telegram-моста [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy).
+Две реализации с одинаковым набором функций:
+
+- **[`python/`](python/)** — **основная версия 0.5.17**: web-UI (pywebview) и tkinter-GUI,
+  релизы `python-v0.5.x`;
+- **[`native/`](native/)** — C#/WPF-версия 3.13.9 (вторичная, получает те же функции).
+
+Всё работает локально: без аккаунтов, облака и телеметрии.
 
 ![Главная](screenshots/home.png)
 
@@ -174,7 +180,7 @@ Python-версия: `%LOCALAPPDATA%\ZapretPy\config.json`, журнал ряд�
 запуске). Целостность проверяется по SHA-256:
 
 ```powershell
-Get-FileHash .\ZapretNative-3.13.0.zip -Algorithm SHA256
+Get-FileHash .\ZapretNative-3.13.9.zip -Algorithm SHA256
 # сверьте с dist/SHA256SUMS.txt или полем digest в релизе
 ```
 
