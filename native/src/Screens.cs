@@ -1149,6 +1149,22 @@ namespace ZapretNative
             stack.Children.Add(Row(driverOk ? Theme.P.Green : Theme.P.Amber, "Драйвер WinDivert", driver, null, null));
             stack.Children.Add(Block(1));
 
+            string dnsVerdict = LeakCheck.DnsVerdict();
+            bool dohOn = dnsVerdict.IndexOf("DoH включён", StringComparison.OrdinalIgnoreCase) >= 0;
+            stack.Children.Add(Row(dohOn ? Theme.P.Green : Theme.P.Amber, "DNS-утечка", dnsVerdict,
+                "Проверить", delegate
+                {
+                    _app.Log.Info("DNS: " + LeakCheck.DnsVerdict());
+                    _window.Rebuild();
+                }));
+            stack.Children.Add(Block(1));
+
+            bool vpnActive = _app.Incy.Running;
+            string ipv6Verdict = LeakCheck.Ipv6Verdict(vpnActive);
+            stack.Children.Add(Row(vpnActive && ipv6Verdict.IndexOf("мимо", StringComparison.OrdinalIgnoreCase) >= 0
+                ? Theme.P.Amber : Theme.P.TextMute, "IPv6-утечка", ipv6Verdict, null, null));
+            stack.Children.Add(Block(1));
+
             int foreign = _app.Zapret.ForeignCount();
             stack.Children.Add(Row(foreign > 0 ? Theme.P.Amber : Theme.P.TextMute, "Чужие winws",
                 foreign > 0 ? foreign + " шт. вне папки zapret — не трогаем" : "не найдены", null, null));

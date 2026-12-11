@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -895,6 +896,107 @@ namespace ZapretNative
             catch
             {
             }
+        }
+    }
+
+    /// <summary>Проверки утечек: какие DNS-серверы используются и есть ли глобальный IPv6.</summary>
+    public static class LeakCheck
+    {
+        /// <summary>DNS-серверы активных адаптеров (без внешних процессов).</summary>
+        public static string[] DnsServers()
+        {
+            var result = new List<string>();
+            try
+            {
+                foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (adapter.OperationalStatus != OperationalStatus.Up) continue;
+                    if (adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    try
+                    {
+                        foreach (var dns in adapter.GetIPProperties().DnsAddresses)
+                        {
+                            var text = dns.ToString();
+                            // link-local (fe80::) — служебный адрес адаптера, не утечка к провайдеру.
+                            if (text.StartsWith("fe80", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (!result.Contains(text)) result.Add(text);
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return result.ToArray();
+        }
+
+        /// <summary>Глобальные IPv6-адреса: они не идут через SOCKS-прокси и могут утекать.</summary>
+        public static string[] GlobalIpv6()
+        {
+            var result = new List<string>();
+            try
+            {
+                foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (adapter.OperationalStatus != OperationalStatus.Up) continue;
+                    if (adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    try
+                    {
+                        foreach (var address in adapter.GetIPProperties().UnicastAddresses)
+                        {
+                            var ip = address.Address;
+                            if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6) continue;
+                            if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast) continue;
+                            result.Add(ip.ToString());
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return result.ToArray();
+        }
+
+        /// <summary>Локальный/домашний DNS: 10/8, 127/8, 172.16/12, 192.168/16, fe80, fc00::/7.</summary>
+        public static bool IsPrivateDns(string address)
+        {
+            if (string.IsNullOrEmpty(address)) return false;
+            if (address.StartsWith("10.", StringComparison.Ordinal) ||
+                address.StartsWith("127.", StringComparison.Ordinal) ||
+                address.StartsWith("192.168.", StringComparison.Ordinal)) return true;
+            if (address.StartsWith("172.", StringComparison.Ordinal))
+            {
+                var parts = address.Split('.');
+                int second;
+                if (parts.Length > 1 && int.TryParse(parts[1], out second) && second >= 16 && second <= 31) return true;
+            }
+            var lower = address.ToLowerInvariant();
+            return lower.StartsWith("fe80", StringComparison.Ordinal) || lower.StartsWith("fc", StringComparison.Ordinal) ||
+                   lower.StartsWith("fd", StringComparison.Ordinal);
+        }
+
+        /// <summary>Вердикт по DNS: DoH, локальный роутер или публичный сервер без шифрования.</summary>
+        public static string DnsVerdict()
+        {
+            var servers = DnsServers();
+            if (servers.Length == 0) return "DNS-серверы не определены";
+            string list = string.Join(", ", servers);
+            if (list.Length > 64) list = list.Substring(0, 64) + "…";
+            string doh = NetworkInfo.DohState();
+            if (doh.IndexOf("включ", StringComparison.OrdinalIgnoreCase) >= 0) return "DoH включён · " + list;
+            bool anyLocal = false;
+            foreach (var server in servers) if (IsPrivateDns(server)) anyLocal = true;
+            if (anyLocal) return list + " — локальный DNS, возможна подмена";
+            return list + " — без DoH провайдер видит запросы";
+        }
+
+        /// <summary>Вердикт по IPv6: идёт ли трафик мимо туннеля при включённом VPN.</summary>
+        public static string Ipv6Verdict(bool vpnRunning)
+        {
+            var addresses = GlobalIpv6();
+            if (addresses.Length == 0) return "глобальных IPv6 нет";
+            string list = addresses[0];
+            if (addresses.Length > 1) list += " (+" + (addresses.Length - 1) + ")";
+            return vpnRunning ? list + " — IPv6 идёт мимо туннеля" : list + " — IPv6 включён";
         }
     }
 }
