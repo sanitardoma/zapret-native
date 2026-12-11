@@ -1,8 +1,13 @@
-# Запрет — нативная оболочка обхода DPI для Windows
+# Запрет — обход блокировок DPI для Windows
 
-Нативное приложение (C#/WPF) для управления обходом DPI на базе
-[zapret](https://github.com/Flowseal/zapret-discord-youtube), VPN-клиентом INCY и
-Telegram-мостом [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy).
+Две реализации с одинаковым набором функций:
+
+- **Python 0.5.17 — основная** (`python/`): web-UI (pywebview) и tkinter-GUI;
+- **C#/WPF 3.13.9 — вторичная** (`native/`).
+
+Внутри — обход DPI на базе [zapret](https://github.com/Flowseal/zapret-discord-youtube)
+(winws2), VPN-клиент INCY и Telegram-мост
+[tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy).
 Всё локально: без аккаунтов, облака и телеметрии.
 
 ![Демо](assets/demo.gif)
@@ -22,8 +27,9 @@ Telegram-мостом [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy).
 
 ## Быстрый старт
 
-1. Скачайте ZIP из [Releases](https://github.com/sanitardoma/zapret-native/releases) и распакуйте.
-2. Запустите `ZapretNative.exe` (UAC → «Да»).
+1. Скачайте `ZapretPython.exe` из [Releases](https://github.com/sanitardoma/zapret-native/releases)
+   (основная версия) или `ZapretNative-3.13.9.zip` (C#-версия).
+2. Запустите от имени администратора (нужен драйвер WinDivert).
 3. В мастере укажите папку zapret.
 4. На Главной нажмите **«Подобрать и включить»**.
 

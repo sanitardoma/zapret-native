@@ -2,8 +2,9 @@
 
 ## Две реализации
 
-- `native/` — C#/WPF-версия: `python -m pytest -q`, запуск `py -m zapret_py gui`.
-- `python/` — Python-версия.
+- `python/` — **основная версия**: `py -m pytest -q`, `py -m ruff check zapret_py tests webui`,
+  запуск `py -m zapret_py gui` или `py -m zapret_py.cli webui`.
+- `native/` — C#/WPF-версия (вторичная): `.\native\Build-Native.ps1`, self-tests.
 
 ## Сборка
 
@@ -47,5 +48,10 @@ GitHub Actions (`.github/workflows/build.yml`) собирает проект и 
 
 ## Версия
 
-Версия задаётся в `native\src\Engine.cs` (`App.Version`) и `native\src\AssemblyInfo.cs`;
-при релизе обновите обе и `CHANGELOG.md`.
+- Python (основная): `python\zapret_py\__init__.py` (`__version__`), `python\pyproject.toml`,
+  тег `python-v0.5.17`.
+- C# (вторичная): `native\src\Engine.cs` (`App.Version`) и `native\src\AssemblyInfo.cs`,
+  текущая 3.13.9.
+
+При релизе обновляйте обе версии и `CHANGELOG.md`; теги нумеруются раздельно
+(`python-v0.5.x` и C#-релизы).
