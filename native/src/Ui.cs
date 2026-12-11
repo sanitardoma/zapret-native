@@ -215,7 +215,25 @@ namespace ZapretNative
             {
                 if (click != null) click();
             };
+            MakeKeyboardButton(button, click);
             return button;
+        }
+
+        /// <summary>Клавиатурная доступность кнопки: Tab, Enter/Space и видимая рамка фокуса.</summary>
+        public static void MakeKeyboardButton(Border button, Action click)
+        {
+            if (button == null) return;
+            Brush normalBorder = button.BorderBrush;
+            button.Focusable = true;
+            KeyboardNavigation.SetIsTabStop(button, true);
+            button.GotKeyboardFocus += delegate { button.BorderBrush = Theme.P.Green; };
+            button.LostKeyboardFocus += delegate { button.BorderBrush = normalBorder; };
+            button.KeyDown += delegate (object sender, KeyEventArgs e)
+            {
+                if (e.Key != Key.Enter && e.Key != Key.Space) return;
+                e.Handled = true;
+                if (click != null) click();
+            };
         }
 
         public static Border Ghost(string text, Action click)
@@ -237,6 +255,7 @@ namespace ZapretNative
             {
                 if (click != null) click();
             };
+            MakeKeyboardButton(button, click);
             return button;
         }
 
@@ -272,6 +291,7 @@ namespace ZapretNative
             {
                 if (click != null) click();
             };
+            MakeKeyboardButton(button, click);
             return button;
         }
 
