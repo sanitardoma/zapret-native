@@ -2032,6 +2032,7 @@ class Api:
             return {}
         path = result if isinstance(result, str) else result[0]
         try:
+            path = _safe_user_path(path)
             Path(path).write_text(
                 json.dumps(self.state.config.to_dict(), ensure_ascii=False, indent=2),
                 encoding="utf-8")
@@ -2048,6 +2049,7 @@ class Api:
             return {}
         path = result if isinstance(result, str) else result[0]
         try:
+            path = _safe_user_path(path)
             data = json.loads(Path(path).read_text(encoding="utf-8"))
             from .config import Config
 
@@ -2722,6 +2724,21 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     window.events.closing += on_closing
     webview.start()
     return 0
+
+
+def _safe_user_path(value: str) -> str:
+    """Путь из диалога: только абсолютный, без .., UNC и управляющих символов."""
+    raw = str(value or "").strip()
+    if not raw or any(ord(char) < 32 for char in raw):
+        raise ValueError("пустой путь или управляющие символы")
+    if raw.startswith("\\\\"):
+        raise ValueError("UNC-путь не разрешён")
+    path = Path(raw)
+    if not path.is_absolute():
+        raise ValueError("нужен абсолютный путь")
+    if ".." in path.parts:
+        raise ValueError("путь с .. не разрешён")
+    return str(path)
 
 
 def _open_path(target: str) -> None:

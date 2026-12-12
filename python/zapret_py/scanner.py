@@ -79,6 +79,12 @@ class Scanner:
             raise RuntimeError("папка zapret не настроена: укажите путь в настройках")
         if not is_admin():
             raise RuntimeError("подбор пресета требует прав администратора")
+        from .netinfo import system_dns
+
+        dns_ok, dns_text = system_dns()
+        if not dns_ok:
+            raise RuntimeError(f"системный DNS не работает ({dns_text}) — стратегии не проверялись")
+
         candidates = list(presets or self.config.presets or [])
         if self.config.scan_candidates > 0:
             candidates = candidates[: self.config.scan_candidates]

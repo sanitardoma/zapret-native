@@ -199,3 +199,30 @@ def ipv6_verdict(vpn_running: bool) -> str:
     if len(addresses) > 1:
         listing += f" (+{len(addresses) - 1})"
     return listing + (" — IPv6 идёт мимо туннеля" if vpn_running else " — IPv6 включён")
+
+_DNS_OK_CACHE: tuple[float, bool, str] | None = None
+
+
+def system_dns(timeout: float = 3.0) -> tuple[bool, str]:
+    """Работает ли системный DNS: без него подбор пресетов бессмыслен (2.0.6.1)."""
+    global _DNS_OK_CACHE
+    import socket
+    import time
+
+    now = time.monotonic()
+    if _DNS_OK_CACHE and now - _DNS_OK_CACHE[0] < 30:
+        return _DNS_OK_CACHE[1], _DNS_OK_CACHE[2]
+    hosts = ("www.google.com", "discord.com", "web.telegram.org")
+    resolved = 0
+    for host in hosts:
+        try:
+            socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+            resolved += 1
+        except OSError:
+            continue
+    if resolved:
+        result = (True, f"работает ({resolved} из {len(hosts)})")
+    else:
+        result = (False, "имена не разрешаются — проверьте DNS/сеть")
+    _DNS_OK_CACHE = (now, result[0], result[1])
+    return result

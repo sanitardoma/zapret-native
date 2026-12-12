@@ -64,6 +64,8 @@ def build_diagnostics(state) -> str:
     driver = state.driver_state
     add(_row(k.GREEN if driver.upper() == "RUNNING" else k.AMBER, "Драйвер WinDivert", driver))
 
+    dns_ok, system_dns_text = netinfo.system_dns()
+    add(_row(k.GREEN if dns_ok else k.AMBER, "Системный DNS", system_dns_text))
     dns_text = netinfo.dns_verdict(getattr(state, "doh_state", ""))
     add(_row(k.GREEN if "DoH включён" in dns_text else k.AMBER, "DNS-утечка", dns_text))
     ipv6_text = netinfo.ipv6_verdict(
