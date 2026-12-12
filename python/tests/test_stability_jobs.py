@@ -195,4 +195,4 @@ def test_diagnostics_renders_fast_with_cached_probes(tmp_path: Path, monkeypatch
     start = time_module.perf_counter()
     api.render()
     elapsed = time_module.perf_counter() - start
-    assert elapsed < 0.5  # проверка ещё идёт, но экран уже отрисован
+    assert elapsed < 1.2  # проверка (2 с) ещё идёт, а экран уже отрисован

@@ -1723,8 +1723,6 @@ class Api:
         from . import vpn as vpn_module
 
         state = self.state
-        if state.vpn_info.get("source") == "pending":
-            pass
 
         def worker(report) -> dict[str, Any]:
             report(message="ищу локальные SOCKS5/HTTP-прокси…", percent=10)
