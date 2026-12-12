@@ -3406,7 +3406,12 @@ def _demo_state(screen: str = "home") -> UiState:
     config.scan_history = [{"at": time.time(), "preset": "general.bat", "ok": 12, "total": 12,
                             "ping": 379, "mbps": 0.0, "stability": 0.0}]
     config.speed_history = []
-    store = ConfigStore(_assets_dir() / "demo-config.json")
+    # Демо-конфиг одноразовый: тик и health-день пишут в store, а фикстуру
+    # demo-config.json в репозитории нельзя переписывать при каждом рендере.
+    import tempfile
+
+    demo_dir = Path(tempfile.mkdtemp(prefix="zapret-demo-"))
+    store = ConfigStore(demo_dir / "config.json")
     state = UiState(store, config, Journal(), _DemoEngine(), _DemoScanner(), _DemoIncy(), _DemoTelegram())
     state.screen = screen
     # Демо-данные для скриншотов: счётчики путей без живой сети.
