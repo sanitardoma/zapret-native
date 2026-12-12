@@ -2501,6 +2501,10 @@ def _place_window(handle: int) -> None:
     from ctypes import wintypes
 
     user32 = ctypes.windll.user32
+    user32.IsIconic.argtypes = [ctypes.c_void_p]
+    user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    if user32.IsIconic(handle):
+        user32.ShowWindow(handle, 9)  # SW_RESTORE: окно могло стартовать свёрнутым
     rect = wintypes.RECT()
     work = wintypes.RECT()
     user32.GetWindowRect(handle, ctypes.byref(rect))

@@ -1,6 +1,6 @@
 {
-    "version":  "4.2.1",
-    "url":  "https://github.com/sanitardoma/zapret-native/releases/download/v4.2.1/ZapretNative-4.2.1.zip",
-    "sha256":  "181a52f5b94c97d6f2af91e699280d9c7ed4709ed97fd278c026dd9fb66296e1",
+    "version":  "4.2.2",
+    "url":  "https://github.com/sanitardoma/zapret-native/releases/download/v4.2.2/ZapretNative-4.2.2.zip",
+    "sha256":  "75ea896e379d9c0bf0ca09f27e74d47c2e500eaba99992606e2de601dea3c217",
     "notes":  "ZIP СЂРµР»РёР·Р°. РџСЂРёР»РѕР¶РµРЅРёРµ СЃРєР°С‡РёРІР°РµС‚ РµРіРѕ, СЃРІРµСЂСЏРµС‚ SHA-256 Рё СѓСЃС‚Р°РЅР°РІР»РёРІР°РµС‚ СЃ РѕС‚РєР°С‚РѕРј РЅР° РїСЂРµРґС‹РґСѓС‰СѓСЋ РІРµСЂСЃРёСЋ. РџСЂРё РЅРѕРІРѕРј СЂРµР»РёР·Рµ РѕР±РЅРѕРІРёС‚Рµ version, url Рё sha256."
 }
