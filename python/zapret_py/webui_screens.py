@@ -164,6 +164,17 @@ def _traffic_card(title: str, lines: list[str], button: bool = True) -> str:
                                 border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 12px"))
 
 
+def _help_block(state) -> str:
+    if not getattr(state, "_diagram_help", False):
+        return ""
+    return k.m(k.card(k.col(0, k.card_header("Чем отличаются?", "Коротко о путях", None),
+                            k.body("Обход DPI — zapret/winws2, трафик идёт напрямую, но разметка "
+                                   "мешает провайдеру резать соединение. VPN — локальный SOCKS5 "
+                                   "(INCY или Xray), весь трафик уходит через выбранный сервер. "
+                                   "TUN нужен играм с античитом; в этой сборке он пока не перенесён.")), 16),
+                top=10)
+
+
 def _check_line(state, name: str) -> tuple[str, bool | None, str]:
     for item in state.checks:
         if str(item.get("name", "")).lower() == name.lower():
@@ -179,6 +190,8 @@ def _path_row(chip: str, node: str, traffic: str) -> str:
 
 
 def _build_diagram(state) -> str:
+    samples = state.speed_samples()
+    speed_text = f"↓ {samples[-1][0]:.1f} Мбит/с" if samples else ""
     active_scenario = str(getattr(state.config, "scenario", "auto") or "auto").lower()
     tabs = k.el("".join(
         k.chip(title, key == active_scenario, a=k.act("apply_scenario", key))
@@ -189,7 +202,8 @@ def _build_diagram(state) -> str:
         k.row(8, k.dot(k.c(k.GREEN), 8), k.t("Интернет", 13, k.c(k.TEXT), weight="semibold", wrap=False))
         + k.m(k.t("маршрут по умолчанию", 10.5, k.c(k.TEXT_MUTE)), top=4)
         + k.m(k.t("всё в порядке" if (state.engine_running or state.vpn_running) else "прямой путь", 12,
-                  k.c(k.GREEN) if (state.engine_running or state.vpn_running) else k.c(k.TEXT_MUTE)), top=2),
+                  k.c(k.GREEN) if (state.engine_running or state.vpn_running) else k.c(k.TEXT_MUTE)), top=2)
+        + (k.m(k.t(speed_text, 10.5, k.c(k.TEXT_MUTE), k="internetSpeed"), top=2) if speed_text else ""),
         css_=k.st(width="170px", border_radius="12px", background=k.c(k.RAISED),
                   border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 12px"),
     )
@@ -247,12 +261,14 @@ def _build_diagram(state) -> str:
     )
     content = k.col(
         0,
-        k.card_header("Схема подключения", "чип на линии переключает путь", None),
+        k.card_header("Схема подключения", "чип на линии переключает путь",
+                      k.ghost("Чем отличаются?", a=k.act("show_diagram_help"))),
         k.m(tabs, bottom=8),
         k.m(status, bottom=10),
         k.el(internet + k.m(k.small("Слева — интернет, справа — куда идёт трафик"), left=14),
              css_=k.st(display="flex", flex_direction="row", align_items="center")),
         k.m(k.el(rows, css_=k.st(display="flex", flex_direction="column")), top=8),
+        _help_block(state),
     )
     return k.m(k.card(content, 18), bottom=14)
 

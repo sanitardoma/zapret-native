@@ -215,6 +215,7 @@ class UiState:
         self._verified_current = False
         self._shutdown_done = False
         self.safe_mode_run = False
+        self._diagram_help = False
         self._low_health_since = 0.0
         self._autopilot_at = 0.0
         from .behaviors import Ticker
@@ -623,67 +624,6 @@ class UiState:
         preset = self.config.preset or self.scenario_preset(self.config.scenario)
         _, error = self.start_preset(preset)
         return error
-
-    def act_xray_add(self) -> dict[str, Any]:
-        from . import xray
-
-        raw = str(getattr(self.state.config, "xray_link_input", "") or "").strip()
-        if not raw:
-            return self._render()
-        if raw.startswith("http"):
-            servers, error = xray.fetch_subscription(raw)
-            if error:
-                self.state.journal.warn("Xray: " + error)
-        else:
-            server = xray.parse_link(raw)
-            servers = [server] if server else []
-            if not server:
-                self.state.journal.warn("Xray: ссылка не распознана")
-        added = 0
-        for server in servers:
-            link = str(server.get("link") or "")
-            if not link:
-                continue
-            if not any(str(item.get("link") or "") == link for item in self.state.config.servers):
-                self.state.config.servers.append(server)
-                added += 1
-        if added:
-            self.state.config.xray_server = str(servers[0].get("name") or "")
-            self.state.journal.info(f"Xray: добавлено серверов {added}")
-        self.state.config.xray_link_input = ""
-        self.state.save()
-        return self._render()
-
-    def act_xray_clear(self) -> dict[str, Any]:
-        self.state.xray.stop()
-        self.state.config.servers = []
-        self.state.config.xray_server = ""
-        self.state.save()
-        return self._render()
-
-    def act_xray_download(self) -> dict[str, Any]:
-        self.state.journal.info("Xray: скачиваю ядро с GitHub…")
-
-        def worker() -> None:
-            ok, result = self.state.xray.download()
-            if ok:
-                self.state.journal.info(f"Xray готов: {result}")
-                self.state.save()
-            else:
-                self.state.journal.error("Xray: " + result)
-
-        threading.Thread(target=worker, daemon=True).start()
-        return self._render()
-
-    def act_xray_toggle(self) -> dict[str, Any]:
-        if self.state.xray.running:
-            self.state.xray.stop()
-            self.state.journal.info("Xray остановлен")
-        else:
-            ok, error = self.state.xray.start()
-            if not ok:
-                self.state.journal.error("Xray: " + error)
-        return self._render()
 
     def toggle_vpn(self) -> str:
         if self.incy.running:
@@ -1328,6 +1268,72 @@ class Api:
         self.state.config.theme = "light" if self.state.theme == "dark" else "dark"
         self.state.save()
         return {"render": True}
+
+    def act_show_diagram_help(self) -> dict[str, Any]:
+        self.state._diagram_help = not bool(getattr(self.state, "_diagram_help", False))
+        return self._render()
+
+    def act_xray_add(self) -> dict[str, Any]:
+        from . import xray
+
+        raw = str(getattr(self.state.config, "xray_link_input", "") or "").strip()
+        if not raw:
+            return self._render()
+        if raw.startswith("http"):
+            servers, error = xray.fetch_subscription(raw)
+            if error:
+                self.state.journal.warn("Xray: " + error)
+        else:
+            server = xray.parse_link(raw)
+            servers = [server] if server else []
+            if not server:
+                self.state.journal.warn("Xray: ссылка не распознана")
+        added = 0
+        for server in servers:
+            link = str(server.get("link") or "")
+            if not link:
+                continue
+            if not any(str(item.get("link") or "") == link for item in self.state.config.servers):
+                self.state.config.servers.append(server)
+                added += 1
+        if added:
+            self.state.config.xray_server = str(servers[0].get("name") or "")
+            self.state.journal.info(f"Xray: добавлено серверов {added}")
+        self.state.config.xray_link_input = ""
+        self.state.save()
+        return self._render()
+
+    def act_xray_clear(self) -> dict[str, Any]:
+        self.state.xray.stop()
+        self.state.config.servers = []
+        self.state.config.xray_server = ""
+        self.state.save()
+        return self._render()
+
+    def act_xray_download(self) -> dict[str, Any]:
+        self.state.journal.info("Xray: скачиваю ядро с GitHub…")
+
+        def worker() -> None:
+            ok, result = self.state.xray.download()
+            if ok:
+                self.state.journal.info(f"Xray готов: {result}")
+                self.state.save()
+            else:
+                self.state.journal.error("Xray: " + result)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self._render()
+
+    def act_xray_toggle(self) -> dict[str, Any]:
+        if self.state.xray.running:
+            self.state.xray.stop()
+            self.state.journal.info("Xray остановлен")
+        else:
+            ok, error = self.state.xray.start()
+            if not ok:
+                self.state.journal.error("Xray: " + error)
+        return self._render()
+
 
     def act_killswitch_off(self) -> dict[str, Any]:
         _ok, info = killswitch.disable()

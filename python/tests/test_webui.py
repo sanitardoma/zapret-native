@@ -1,6 +1,7 @@
 """Тесты web-интерфейса: дерево экранов, действия и оверлеи."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import ClassVar
 
@@ -173,3 +174,62 @@ def test_demo_mode_writes_file(tmp_path: Path) -> None:
     assert out.exists()
     text = out.read_text(encoding="utf-8")
     assert "Здоровье соединения" in text
+
+
+def test_all_actions_wired(tmp_path: Path) -> None:
+    """Каждое действие из HTML должно быть у Api: иначе кнопка молча ничего не делает."""
+    state = make_state(tmp_path)
+    api = webui.Api(state)
+    missing: dict[str, list[str]] = {}
+
+    def check(view: str) -> None:
+        names = sorted(set(re.findall(r'data-a="([a-z0-9_]+)"', webui._compose(state))))
+        missing[view] = [name for name in names if not hasattr(api, "act_" + name)]
+
+    for screen in ("home", "profiles", "vpn", "diagnostics", "journal", "settings"):
+        state.screen = screen
+        check(screen)
+    state.screen = "home"
+    state.palette_open = True
+    check("palette")
+    state.palette_open = False
+    state.wizard_open = True
+    for step in range(4):
+        state.wizard_step = step
+        check(f"wizard-{step}")
+    assert not any(missing.values()), missing
+
+
+def test_diagram_help_toggles(tmp_path: Path) -> None:
+    """Кнопка «Чем отличаются?» раскрывает и сворачивает пояснение."""
+    state = make_state(tmp_path)
+    api = webui.Api(state)
+    state.screen = "home"
+    assert "Чем отличаются?" in api.render()["html"]
+    assert "разметка мешает провайдеру" not in api.render()["html"]
+    api.call("show_diagram_help")
+    assert "разметка мешает провайдеру" in api.render()["html"]
+    api.call("show_diagram_help")
+    assert "разметка мешает провайдеру" not in api.render()["html"]
+
+
+def test_diagram_shows_speed(tmp_path: Path) -> None:
+    """Последний замер скорости виден в узлах схемы."""
+    state = make_state(tmp_path)
+    state.config.speed_history = [{"at": 1797080000, "mbps": 42.5}]
+    state.screen = "home"
+    html = webui._compose(state)
+    assert html.count("↓ 42.5 Мбит/с") == 1
+
+
+def test_api_xray_add_and_clear(tmp_path: Path) -> None:
+    """Кнопки Xray доходят до Api: добавить сервер из ссылки и очистить список."""
+    state = make_state(tmp_path)
+    api = webui.Api(state)
+    state.config.xray_link_input = "vless://uuid-1@example.com:443?security=tls&type=ws&path=%2Fws#Test"
+    api.call("xray_add")
+    assert [s.get("host") for s in state.config.servers] == ["example.com"]
+    assert state.config.xray_server
+    api.call("xray_clear")
+    assert state.config.servers == []
+    assert state.config.xray_server == ""
