@@ -1,5 +1,5 @@
 theme: jekyll-theme-cayman
 title: Запрет — обход блокировок DPI для Windows
-description: Обход блокировок DPI для Windows: zapret, VPN INCY и Xray, TUN (tun2socks + wintun), Telegram tg-ws-proxy, список Re:filter, менеджер компонентов. Интерфейс — по образцу bypass-tray. Основная версия — Python 4.5.0 (web-UI), C#/WPF — вторичная.
+description: "Обход блокировок DPI для Windows: zapret, VPN INCY и Xray, TUN (tun2socks + wintun), Telegram tg-ws-proxy, список Re:filter, менеджер компонентов. Интерфейс — по образцу bypass-tray. Основная версия — Python 4.5.0 (web-UI), C#/WPF — вторичная."
 show_downloads: false
 lang: ru
