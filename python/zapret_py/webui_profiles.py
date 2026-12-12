@@ -217,29 +217,102 @@ def build_profiles(state) -> str:
 
 # ---------------------------------------------------------------- VPN
 def _connect_card(state) -> str:
-    """Карточка статуса INCY: точка, состояние, порт и кнопки."""
-    vpn = state.incy_running
+    """Статус выбранного VPN: любой локальный SOCKS5/HTTP-клиент, Xray или INCY."""
+    info = state.vpn_info
+    running = bool(info.get("running"))
+    provider = str(info.get("provider") or "не выбран")
+    address = state.vpn_address or str(info.get("note") or "адрес неизвестен")
     status = k.el(
-        k.dot("on" if vpn else "off")
+        k.dot("on" if running else "off")
         + f'<span class="status__text" data-k="vpnPageState">'
-          f'{"подключён" if vpn else "отключён"}</span>'
-        + f'<span class="status__detail" data-k="vpnPagePort">'
-          f'SOCKS5 127.0.0.1:{state.incy_port}</span>',
+          f'{"подключён" if running else "отключён"}</span>'
+        + f'<span class="status__detail">{k.esc(provider)} · {k.esc(address)}</span>',
         cls="status")
 
     hero = k.el(
-        f'<span data-k="vpnPageConnectText">{"Отключить" if vpn else "Подключить"}</span>',
-        cls="button button--hero " + ("button--outline" if vpn else "button--primary"),
+        f'<span data-k="vpnPageConnectText">{"Отключить" if running else "Подключить"}</span>',
+        cls="button button--hero " + ("button--outline" if running else "button--primary"),
         tag="button", a=k.act("toggle_vpn"), k="vpnPageConnect", extra='type="button"')
     actions = k.el(
         hero
-        + k.button("Открыть INCY", outline=True, a=k.act("open_incy"))
+        + k.button("Открыть клиент", outline=True, a=k.act("vpn_open_client"))
         + k.button("Скопировать адрес прокси", outline=True, a=k.act("copy_proxy")),
         cls="vpn-actions")
 
-    # aria-label повторяет прежний заголовок карточки: заголовок в образце не рисуется.
+    # aria-label оставлен для совместимости со старыми проверками экрана.
     return k.el(status + actions, cls="card", tag="section",
                 extra='id="vpn-status" aria-label="Локальный клиент INCY"')
+
+
+def _client_card(state) -> str:
+    """Выбор VPN-клиента: авто, Xray, INCY или сторонний прокси."""
+    from . import vpn as vpn_module
+
+    config = state.config
+    provider = str(getattr(config, "vpn_provider", "auto") or "auto").lower()
+    chips = k.chips(*[
+        k.chip(title, active=(key == provider), a=k.act("vpn_set_provider", key))
+        for key, title in vpn_module.MODES
+    ])
+    parts = [
+        '<h3 class="card__title">VPN-клиент</h3>',
+        ('<p class="card__hint">INCY — не единственный вариант: подойдёт любой клиент '
+        'с локальным SOCKS5/HTTP (v2rayN, NekoRay, Clash/Mihomo, sing-box, Hiddify, '
+        'Shadowsocks, Outline). «Авто» находит уже запущенный прокси сам.</p>'),
+        k.field("Режим", chips,
+                "Xray — встроенный клиент, INCY — через её exe, «Другой клиент» — "
+                "адрес и порт ниже"),
+        k.field("Поиск клиента",
+                k.row(8, k.button("Определить автоматически", primary=True,
+                                  a=k.act("vpn_detect"))),
+                "Проверяет частые порты и процессы известных клиентов рукопожатием "
+                "SOCKS5/HTTP"),
+    ]
+    if provider == "custom":
+        kind = str(getattr(config, "vpn_kind", "socks5") or "socks5")
+        parts += [
+            k.field("Адрес", k.text_input("vpn_host",
+                                          str(getattr(config, "vpn_host", "127.0.0.1")),
+                                          "127.0.0.1"),
+                    "Только локальный адрес"),
+            k.field("Порт", k.text_input("vpn_port", str(getattr(config, "vpn_port", 0) or ""),
+                                         "1080"),
+                    "Порт SOCKS5/HTTP-прокси клиента"),
+            k.field("Тип прокси", k.radio_group(
+                "vpn_kind",
+                [("socks5", "SOCKS5", kind == "socks5"),
+                 ("http", "HTTP", kind == "http")], "vpn_set_kind")),
+            k.field("Программа клиента",
+                    k.row(8, k.text_input("vpn_exe",
+                                          str(getattr(config, "vpn_exe", "") or ""),
+                                          r"C:\...\client.exe"),
+                          k.button("Выбрать", small=True, outline=True,
+                                   a=k.act("choose_vpn_exe"))),
+                    "Необязательно: нужна, чтобы кнопка «Подключить» запускала клиент"),
+        ]
+    candidates = state.vpn_candidates
+    if candidates:
+        rows = []
+        for index, item in enumerate(candidates):
+            kind = str(item.get("kind") or "").upper()
+            meta = "{} · {}:{} · {} мс".format(
+                kind, item.get("host"), int(item.get("port") or 0),
+                item.get("latency_ms"))
+            rows.append(
+                '<div style="display:flex;align-items:center;gap:10px;'
+                'padding:8px 0;border-bottom:1px solid var(--border)">'
+                f'<span class="badge">{k.esc(item.get("name"))}</span>'
+                f'<span class="inline-note" style="flex:1">{k.esc(meta)}</span>'
+                + k.button("Использовать", small=True, outline=True,
+                           a=k.act("vpn_use", index))
+                + '</div>')
+        parts.append(k.field("Найдено", k.col(6, *rows),
+                             "«Использовать» подставит адрес в поля выше"))
+    info = state.vpn_info
+    note = str(info.get("note") or "")
+    if note:
+        parts.append(f'<p class="inline-note">{k.esc(note)}</p>')
+    return k.card(*parts)
 
 
 def _xray_servers(state, names: list[str]) -> str:
@@ -361,7 +434,7 @@ def _help_card() -> str:
         '<p class="card__hint">Три пути трафика и чем они отличаются.</p>'
         '<ol class="tg-steps">'
         '<li>Обход DPI (zapret) убирает блокировки YouTube и Discord без VPN.</li>'
-        '<li>VPN (INCY или Xray) поднимает локальный SOCKS5 — он нужен играм с античитом '
+        '<li>VPN (Xray, INCY или сторонний клиент) поднимает локальный SOCKS5 — он нужен играм с античитом '
         'и стримам.</li>'
         '<li>Telegram идёт через SOCKS5 или отдельный мост tg-ws-proxy; ссылку tg:// '
         'строит сам мост.</li>'
@@ -370,9 +443,10 @@ def _help_card() -> str:
 
 
 def build_vpn(state) -> str:
-    """Экран «VPN»: статус INCY, Xray, Telegram и пояснение."""
+    """Экран «VPN»: выбранный клиент, Xray, Telegram и пояснение."""
     return "".join((
         _connect_card(state),
+        _client_card(state),
         _xray_card(state),
         _telegram_card(state),
         _help_card(),

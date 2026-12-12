@@ -222,6 +222,8 @@ class UiState:
         self._pending: set[str] = set()
         self._probe_slots = threading.Semaphore(3)
         self._cache_dirty = False
+        self._vpn_candidates: list[dict[str, Any]] = []
+        self._vpn_detected_at = 0.0
         self.jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
         self._shutting_down = False
@@ -280,22 +282,66 @@ class UiState:
         return is_admin()
 
     @property
+    def vpn_info(self) -> dict[str, Any]:
+        """Каким локальным прокси пользоваться (Xray, INCY, сторонний, авто)."""
+        default = {
+            "mode": str(getattr(self.config, "vpn_provider", "auto") or "auto"),
+            "provider": "", "host": str(getattr(self.config, "vpn_host", "127.0.0.1")),
+            "port": int(getattr(self.config, "vpn_port", 0) or 0),
+            "kind": str(getattr(self.config, "vpn_kind", "socks5") or "socks5"),
+            "running": False, "reachable": False, "source": "pending",
+            "note": "определяется…", "latency_ms": 0.0, "exe": "", "pid": 0,
+        }
+        value = self._bg_cache("vpn_info", 4.0, self._vpn_resolve, default)
+        return value if isinstance(value, dict) else default
+
+    def _vpn_resolve(self) -> dict[str, Any]:
+        from . import vpn as vpn_module
+
+        try:
+            fresh = (time.time() - self._vpn_detected_at) < 60
+            return vpn_module.resolve(
+                self.config, xray=self.xray, incy=self.incy,
+                detect_cache=self._vpn_candidates if fresh else None,
+                timeout=0.25)
+        except Exception as error:  # noqa: BLE001 - определение VPN не критично
+            self.journal.warn(f"VPN: {error}")
+            return {
+                "mode": "auto", "provider": "", "host": "127.0.0.1", "port": 0,
+                "kind": "socks5", "running": False, "reachable": False,
+                "source": "error", "note": "не удалось определить VPN",
+                "latency_ms": 0.0, "exe": "", "pid": 0,
+            }
+
+    @property
     def vpn_running(self) -> bool:
-        return bool(self.incy_running or self.xray_running)
+        return bool(self.vpn_info.get("running"))
 
     @property
     def vpn_provider(self) -> str:
-        if self.xray_running:
-            return "Xray"
-        if self.incy_running:
-            return "INCY"
-        return ""
+        return str(self.vpn_info.get("provider") or "")
+
+    @property
+    def vpn_address(self) -> str:
+        info = self.vpn_info
+        port = int(info.get("port") or 0)
+        if not port:
+            return ""
+        kind = str(info.get("kind") or "socks5").upper()
+        return f"{kind} {info.get('host') or '127.0.0.1'}:{port}"
 
     @property
     def vpn_port(self) -> int:
-        if self.xray_running:
-            return int(getattr(self.config, "xray_port", 10818) or 10818)
-        return int(self.incy_port)
+        port = int(self.vpn_info.get("port") or 0)
+        return port or int(self.incy_port)
+
+    @property
+    def vpn_kind(self) -> str:
+        return str(self.vpn_info.get("kind") or "socks5")
+
+    @property
+    def vpn_candidates(self) -> list[dict[str, Any]]:
+        return list(self._vpn_candidates)
 
     def mode_text(self) -> str:
         if self.engine_running and self.vpn_running:
@@ -656,17 +702,74 @@ class UiState:
         return error
 
     def toggle_vpn(self) -> str:
-        for key in ("incy_running", "vpn_port"):
-            self._cache.pop(key, None)
-        if self.incy.running:
-            self.incy.stop()
+        """Подключить/отключить выбранный VPN: Xray, INCY или сторонний клиент."""
+        from . import vpn as vpn_module
+
+        # Сначала смотрим уже вычисленное состояние (его обновляет тик), чтобы
+        # кнопка не показывала «определяется…». Если проверка ещё не готова —
+        # считаем синхронно: это действие пользователя, а не отрисовка.
+        info = self.vpn_info
+        if info.get("source") in ("pending", "error"):
+            info = self._vpn_resolve()
+        source = str(info.get("source") or "")
+        if source == "xray":
+            if self.xray.running:
+                self.xray.stop()
+                self._cache.pop("vpn_info", None)
+                return ""
+            ok, error = self.xray.start()
+            self._cache.pop("vpn_info", None)
+            return "" if ok else error
+        if source == "incy":
+            if self.incy.running:
+                self.incy.stop()
+                self._cache.pop("incy_running", None)
+                return ""
+            started, error = self.incy.start()
             self._cache.pop("incy_running", None)
-            return ""
-        started, error = self.incy.start()
-        self._cache.pop("incy_running", None)
-        if not started:
-            return error
-        return ""
+            return "" if started else error
+        if source in ("configured", "detected"):
+            exe = str(getattr(self.config, "vpn_exe", "") or "")
+            if info.get("running"):
+                if not exe:
+                    return ("Клиент управляется своей программой — "
+                            "закройте его в его окне")
+                name = Path(exe).name.lower()
+                from . import winproc
+
+                pids = winproc.process_ids([name]).get(name, [])
+                for pid in pids:
+                    winproc.terminate(pid)
+                self._cache.pop("vpn_info", None)
+                return ""
+            if not exe:
+                return ("Запустите VPN-клиент и нажмите «Определить автоматически», "
+                        "или укажите программу клиента в настройках")
+            if not Path(exe).is_file():
+                return "Файл клиента не найден: " + exe
+            import shlex
+
+            from . import winproc
+
+            command = [exe] + shlex.split(str(getattr(self.config, "vpn_args", "") or ""))
+            try:
+                winproc.popen_hidden(command, cwd=str(Path(exe).parent))
+            except OSError as error:
+                return f"Клиент не запустился: {error}"
+            port = int(getattr(self.config, "vpn_port", 0) or 0)
+            host = str(getattr(self.config, "vpn_host", "127.0.0.1") or "127.0.0.1")
+            for _ in range(16):
+                time.sleep(0.5)
+                if port and vpn_module.probe_socks(host, port, 0.2):
+                    self._cache.pop("vpn_info", None)
+                    return ""
+                if port and vpn_module.probe_http(host, port, 0.2):
+                    self._cache.pop("vpn_info", None)
+                    return ""
+            return "Клиент запущен, но прокси не ответил — проверьте порт"
+        if source == "system":
+            return "Системный VPN управляется своей программой"
+        return str(info.get("note") or "VPN не найден")
 
     def stop_all(self) -> None:
         self.engine.stop()
@@ -786,7 +889,7 @@ class UiState:
     def warm_caches(self) -> None:
         """Разогреть тяжёлые проверки сразу после открытия окна."""
         for name in ("ipv6_state", "network_name", "conflicts_text", "doh_state",
-                     "tun_info", "refilter_info", "components_rows",
+                     "tun_info", "refilter_info", "components_rows", "vpn_info",
                      "system_dns_state", "dns_verdict_text", "ipv6_verdict_text",
                      "browser_probe_ok"):
             try:
@@ -1548,7 +1651,7 @@ class Api:
             },
             "bg": {"pillDot": k.c(k.AMBER) if state.scan.running else (
                 k.c(k.GREEN) if state.engine.running else (
-                    k.c(k.BLUE) if state.incy_running else k.c(k.TEXT_MUTE)))},
+                    k.c(k.BLUE) if state.vpn_running else k.c(k.TEXT_MUTE)))},
         }
         widths: dict[str, str] = {}
         for name in ("update", "check", "components", "xray", "refilter"):
@@ -1603,6 +1706,91 @@ class Api:
 
     def act_show_diagram_help(self) -> dict[str, Any]:
         self.state._diagram_help = not bool(getattr(self.state, "_diagram_help", False))
+        return self._render()
+
+    # --- универсальный VPN-клиент
+    def act_vpn_set_provider(self, mode: str) -> dict[str, Any]:
+        value = str(mode or "auto").lower()
+        if value not in {"auto", "xray", "incy", "custom"}:
+            return {}
+        self.state.config.vpn_provider = value
+        self.state.save()
+        self.state._cache.pop("vpn_info", None)
+        self.state.journal.info("VPN: режим " + value)
+        return self._render()
+
+    def act_vpn_detect(self) -> dict[str, Any]:
+        from . import vpn as vpn_module
+
+        state = self.state
+        if state.vpn_info.get("source") == "pending":
+            pass
+
+        def worker(report) -> dict[str, Any]:
+            report(message="ищу локальные SOCKS5/HTTP-прокси…", percent=10)
+            extra = [int(getattr(state.config, "vpn_port", 0) or 0)]
+            found = vpn_module.detect(extra_ports=[port for port in extra if port],
+                                      timeout=0.25)
+            state._vpn_candidates = found
+            state._vpn_detected_at = time.time()
+            state._cache.pop("vpn_info", None)
+            if not found:
+                return {"ok": True, "message": "локальных прокси не найдено"}
+            names = ", ".join(item["name"] for item in found[:3])
+            return {"ok": True, "message": f"{len(found)}: {names}"}
+
+        state.start_job("vpn", "Поиск VPN-клиента", worker)
+        return self._render()
+
+    def act_vpn_use(self, index: int) -> dict[str, Any]:
+        candidates = self.state._vpn_candidates
+        try:
+            item = candidates[int(index)]
+        except (IndexError, TypeError, ValueError):
+            return {}
+        config = self.state.config
+        config.vpn_provider = "custom"
+        config.vpn_host = str(item.get("host") or "127.0.0.1")
+        config.vpn_port = int(item.get("port") or 0)
+        config.vpn_kind = str(item.get("kind") or "socks5")
+        self.state.save()
+        self.state._cache.pop("vpn_info", None)
+        self.state.journal.info(
+            "VPN: выбран {} · {}:{}".format(item.get("name"), config.vpn_host,
+                                           config.vpn_port))
+        return self._render()
+
+    def act_vpn_open_client(self) -> dict[str, Any]:
+        info = self.state.vpn_info
+        target = str(getattr(self.state.config, "vpn_exe", "") or "")
+        if not target and info.get("exe"):
+            from . import winproc
+
+            try:
+                target = winproc.process_path(int(info.get("pid") or 0))
+            except Exception:  # noqa: BLE001 - путь недоступен
+                target = ""
+        if target and Path(target).is_file():
+            _open_path(Path(target).parent if Path(target).suffix else Path(target))
+        else:
+            self.state.journal.warn("VPN: путь к клиенту неизвестен")
+        return {}
+
+    def act_choose_vpn_exe(self) -> dict[str, Any]:
+        import webview
+
+        result = self._dialog(webview.OPEN_DIALOG, file_types=("Программы (*.exe)",))
+        if result:
+            self.state.config.vpn_exe = str(result[0] if isinstance(result, (list, tuple))
+                                            else result)
+            self.state.save()
+        return self._render()
+
+    def act_vpn_set_kind(self, kind: str) -> dict[str, Any]:
+        value = "http" if str(kind).lower() == "http" else "socks5"
+        self.state.config.vpn_kind = value
+        self.state.save()
+        self.state._cache.pop("vpn_info", None)
         return self._render()
 
     def act_xray_add(self) -> dict[str, Any]:
@@ -1778,13 +1966,16 @@ class Api:
             return self._render()
         socks_port = 0
         server_host = ""
-        if state.xray.running:
-            socks_port = int(getattr(state.config, "xray_port", 10818) or 10818)
+        info = state.vpn_info
+        if str(info.get("kind")) != "socks5":
+            state.journal.warn("TUN: нужен SOCKS5-прокси (HTTP не поддерживается)")
+            return self._render()
+        socks_port = int(info.get("port") or 0)
+        server_host = ""
+        if info.get("source") == "xray":
             server_host = str((state.xray._server() or {}).get("host") or "")
-        elif state.incy_running:
-            socks_port = int(state.incy_port)
         if not socks_port:
-            self.state.journal.warn("TUN: сначала подключите VPN (Xray или INCY)")
+            self.state.journal.warn("TUN: сначала подключите VPN-клиент")
             return self._render()
         if state.engine.running:
             state.engine.stop()
@@ -1972,7 +2163,11 @@ class Api:
         index = modes.index(current) if current in modes else 0
         mode = modes[(index + direction) % len(modes)]
         config = self.state.config
-        port = int(config.incy_port)
+        info = self.state.vpn_info
+        if str(info.get("kind")) == "http":
+            self.state.journal.warn("Браузерный VPN: PAC умеет только SOCKS5")
+            return self._render()
+        port = int(info.get("port") or self.state.incy_port)
         backup = config.browser_vpn_backup
         if mode == browserproxy.MODE_OFF:
             config.browser_vpn_backup = ""
@@ -1982,6 +2177,7 @@ class Api:
             new_backup, info = browserproxy.apply(mode, self.state.data_dir, port, backup)
             config.browser_vpn_backup = new_backup
         config.browser_vpn_mode = mode
+        config.browser_vpn_port = port if mode != browserproxy.MODE_OFF else 0
         self.state.save()
         self.state.journal.info("Браузерный VPN: " + info)
         return {"render": True}
@@ -2187,8 +2383,18 @@ class Api:
         enabled = not bool(config.system_proxy)
         try:
             if enabled:
+                info = self.state.vpn_info
+                if not info.get("port"):
+                    self.state.journal.warn("Системный прокси: сначала подключите VPN")
+                    return self._render()
+                if str(info.get("kind")) != "socks5":
+                    self.state.journal.warn(
+                        "Системный прокси Windows умеет только SOCKS5 — выберите "
+                        "SOCKS5-клиент или Xray/INCY")
+                    return self._render()
                 config.proxy_backup = sysproxy.snapshot()
-                ok, error = sysproxy.apply_socks("127.0.0.1", self.state.incy_port)
+                ok, error = sysproxy.apply_socks(str(info.get("host") or "127.0.0.1"),
+                                                 int(info["port"]))
                 if not ok:
                     self.state.journal.warn(f"Системный прокси: {error}")
                     return self._render()
@@ -2568,7 +2774,12 @@ class Api:
         return {}
 
     def act_copy_proxy(self) -> dict[str, Any]:
-        _copy(f"socks5://127.0.0.1:{self.state.incy_port}")
+        info = self.state.vpn_info
+        if not info.get("port"):
+            self.state.journal.warn("VPN: адрес прокси неизвестен — выберите клиента")
+            return {}
+        scheme = "socks5" if info.get("kind") != "http" else "http"
+        _copy(f"{scheme}://{info.get('host') or '127.0.0.1'}:{int(info['port'])}")
         return {}
 
     def act_tg_download(self) -> dict[str, Any]:
@@ -3046,7 +3257,7 @@ def _home_snapshot(state: UiState) -> dict[str, Any]:
         "bypassPreset": f"пресет: {state.config.preset}" if state.config.preset else "пресет не выбран",
         "bypassChipText": "Выключить обход" if bypass else "Включить обход",
         "vpnState": "подключён" if vpn else "отключён",
-        "vpnPort": f"SOCKS5 127.0.0.1:{state.incy_port}",
+        "vpnPort": state.vpn_address or "VPN не выбран",
         "vpnChipText": "Отключить VPN" if vpn else "Подключить VPN",
         "scanStep": scan.step_text(),
         "scanButtonText": "Подбирать…" if scan.running else "Подобрать и включить",
@@ -3085,7 +3296,7 @@ def _home_snapshot(state: UiState) -> dict[str, Any]:
         "text": text,
         "bg": {"pillDot": k.c(k.AMBER) if scan.running else (
             k.c(k.GREEN) if state.engine.running else (
-                k.c(k.BLUE) if state.incy_running else k.c(k.TEXT_MUTE)))},
+                k.c(k.BLUE) if state.vpn_running else k.c(k.TEXT_MUTE)))},
         "width": {"scanBar": f"{scan.percent()}%"},
     }
     if scan.running:
@@ -3330,8 +3541,10 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     killswitch.cleanup()
     threading.Thread(target=state.check_updates_quietly, daemon=True).start()
     if getattr(config, "browser_vpn_mode", browserproxy.MODE_OFF) != browserproxy.MODE_OFF:
-        _backup, _info = browserproxy.apply(config.browser_vpn_mode, store.path.parent,
-                                            int(config.incy_port), config.browser_vpn_backup)
+        _backup, _info = browserproxy.apply(
+            config.browser_vpn_mode, store.path.parent,
+            int(getattr(config, "browser_vpn_port", 0) or config.incy_port),
+            config.browser_vpn_backup)
         config.browser_vpn_backup = _backup
     elif config.browser_vpn_backup:
         browserproxy.disable(config.browser_vpn_backup)

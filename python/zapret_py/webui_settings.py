@@ -121,7 +121,32 @@ def _connection(state) -> str:
         k.field("Режим", chips,
                 "Режим — это подсказка для сценариев; фактическое состояние показывают "
                 "кнопки на Главной."),
+        k.field("VPN-клиент", _vpn_chips(state),
+                "INCY — не единственный клиент: подойдёт любой локальный SOCKS5/HTTP"),
+        k.field("Поиск VPN",
+                k.row(8, k.button("Определить VPN", small=True, a=k.act("vpn_detect"))),
+                "Ищет запущенные локальные прокси (v2rayN, NekoRay, Clash, "
+                "sing-box, Hiddify, Shadowsocks, Outline)"),
+        _note_field("Сейчас: " + _vpn_status_text(state)),
     )
+
+
+def _vpn_chips(state) -> str:
+    from . import vpn as vpn_module
+
+    provider = str(getattr(state.config, "vpn_provider", "auto") or "auto").lower()
+    return k.chips(*[
+        k.chip(title, active=(key == provider), a=k.act("vpn_set_provider", key))
+        for key, title in vpn_module.MODES
+    ])
+
+
+def _vpn_status_text(state) -> str:
+    info = state.vpn_info
+    if not info.get("running"):
+        return str(info.get("note") or "не подключён")
+    return "{} · {}".format(info.get("provider") or "клиент",
+                            state.vpn_address or "")
 
 
 # ---------------------------------------------------------------- Обход DPI
@@ -198,7 +223,7 @@ def _stability(state) -> str:
                 k.act("cfg_bool", "kill_switch")),
         _pick("Браузерный VPN (PAC)", browserproxy.TITLES, mode_index,
               k.act("browser_vpn", mode),
-              hint="Выбранные сайты идут через INCY, остальное — напрямую"),
+              hint="Выбранные сайты идут через локальный SOCKS5, остальное — напрямую"),
         _buttons(k.button("Открыть список сайтов", small=True, outline=True,
                           a=k.act("browser_list"))),
         _switch("Голос Discord в браузерном режиме", state.config.browser_voice,
@@ -214,7 +239,7 @@ def _stability(state) -> str:
               max(0, min(2, state.config.check_attempts - 1)),
               k.act("cfg_pick", "check_attempts"),
               hint="Одиночный сбой не должен портить оценку"),
-        _switch("Системный прокси на SOCKS INCY", state.config.system_proxy,
+        _switch("Системный прокси на локальный SOCKS5", state.config.system_proxy,
                 k.act("set_system_proxy", "system_proxy"),
                 "Прокси пригодится программам, которые не умеют SOCKS. Прежние настройки "
                 "сохраняются и возвращаются при выключении."),
@@ -463,13 +488,13 @@ def _network_rows(state) -> list[str]:
 
 def _vpn_rows(state) -> list[str]:
     return [
-        k.field("INCY (VPN)",
+        k.field("INCY (режим INCY)",
                 k.row(8, k.text_input("incy_exe", str(state.incy_exe), r"C:\INCY\incy.exe"),
                       k.button("Выбрать", small=True, outline=True,
                                a=k.act("choose_incy_exe"))),
-                "Путь к incy.exe"),
+                "Путь к incy.exe — нужен только в режиме INCY"),
         _note_field("incy.exe найден" if state.incy_installed else
-                    "incy.exe не найден — VPN и системный прокси не заработают"),
+                    "incy.exe не найден — режим INCY недоступен (Xray и сторонние клиенты работают)"),
         k.field("Порт SOCKS5", k.text_input("incy_port", str(state.config.incy_port), "10808"),
                 "По умолчанию 10808"),
         k.field("tg-ws-proxy",

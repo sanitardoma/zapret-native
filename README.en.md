@@ -1,7 +1,8 @@
 # Zapret — DPI-bypass shell for Windows
 
 DPI bypass for Windows: [zapret](https://github.com/Flowseal/zapret-discord-youtube)
-(winws2), **INCY** and **Xray** VPN clients (VLESS / VMess / Trojan / Shadowsocks),
+(winws2), **Xray** built-in, **INCY** and any local SOCKS5/HTTP client (v2rayN,
+NekoRay, Clash/Mihomo, sing-box, Hiddify, Shadowsocks, Outline) (VLESS / VMess / Trojan / Shadowsocks),
 a full **TUN mode** (tun2socks + wintun), the
 [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) Telegram bridge and the
 **Re:filter** blocked-domain list (~81k domains). A component manager checks versions
@@ -11,8 +12,8 @@ The web UI follows [Blazeeers/bypass-tray](https://github.com/Blazeeers/bypass-t
 (CSS and markup, MIT): a route diagram with per-path speeds, scenario chips, service
 profiles and accordion settings.
 
-- **[`python/`](python/)** — **primary version 4.6.1**: web UI (pywebview) and tkinter GUI.
-- **[`native/`](native/)** — C#/WPF version 4.6.1 (secondary: same number, WPF UI).
+- **[`python/`](python/)** — **primary version 4.7.0**: web UI (pywebview) and tkinter GUI.
+- **[`native/`](native/)** — C#/WPF version 4.7.0 (secondary: same number, WPF UI).
 
 Every release is a single `vX.Y.Z` tag with `ZapretPython.exe` and
 `ZapretNative-X.Y.Z.zip`. Everything runs locally: no accounts, no cloud, no telemetry.
@@ -26,7 +27,7 @@ Every release is a single `vX.Y.Z` tag with `ZapretPython.exe` and
   not to its name; time-of-day presets; rollback when a switch makes things worse.
 - **DPI diagnosis**: explains RST / timeout / DNS / UDP failures and suggests strategies.
 - **Health score 0–100** from reachability, speed, ping and preset stability.
-- **VPN**: INCY (SOCKS5) and Xray — import `vless://`, `vmess://`, `trojan://`, `ss://`
+- **VPN**: Xray, INCY or any local SOCKS5/HTTP client — import `vless://`, `vmess://`, `trojan://`, `ss://`
   links and subscriptions, pick a server, local SOCKS5, Re:filter split.
 - **TUN mode** (tun2socks + wintun): full tunnel with a /32 anti-loop route to the VPN
   server; requires administrator rights and stops the DPI bypass while it runs.
@@ -44,13 +45,13 @@ Every release is a single `vX.Y.Z` tag with `ZapretPython.exe` and
 
 ## Quick start (Python — primary)
 
-1. Download `ZapretPython.exe` from [Releases](../../releases) (`v4.6.1`).
+1. Download `ZapretPython.exe` from [Releases](../../releases) (`v4.7.0`).
 2. Run it **as administrator** (WinDivert driver).
 3. First-run wizard: choose the zapret folder (or download it) → check the driver → done.
 4. Press **“Подобрать и включить”** (scan and enable) on Home.
-5. Optional: VPN → Xray / INCY, Telegram → download `tg-ws-proxy`, Settings → Components.
+5. Optional: VPN → Xray / INCY / custom client, Telegram → download `tg-ws-proxy`, Settings → Components.
 
-The C# build (`ZapretNative-4.6.1.zip` → `ZapretNative.exe`) works the same way.
+The C# build (`ZapretNative-4.7.0.zip` → `ZapretNative.exe`) works the same way.
 
 ## Build
 
@@ -77,7 +78,7 @@ optional INCY, Xray, tg-ws-proxy, tun2socks + wintun — all can be installed in
 ## Limitations
 
 Not a VPN service; DPI bypass depends on your ISP. TUN mode needs administrator rights
-and a running VPN (Xray or INCY); starting a TUN tunnel was not verified on every
+and a running VPN (Xray, INCY or a custom SOCKS5 client); starting a TUN tunnel was not verified on every
 configuration. The C#/WPF version keeps the older WPF interface and lags behind Python
 in features. Windows-only, no code signing (SmartScreen may warn).
 
@@ -91,7 +92,7 @@ in features. Windows-only, no code signing (SmartScreen may warn).
 - [Xray-core](https://github.com/XTLS/Xray-core) (MPL-2.0),
   [tun2socks](https://github.com/xjasonlyu/tun2socks) (MIT), WinTun (wintun.net),
   [Re-filter-lists](https://github.com/1andrevich/Re-filter-lists) (MIT).
-- INCY — VPN client (not bundled).
+- INCY and third-party VPN clients — not bundled.
 
 ## License
 

@@ -139,14 +139,17 @@ def build_diagnostics(state) -> str:
         "{} шт., активный: {}".format(presets, state.config.preset or "не выбран")
         if presets else "не найдены", "Пересканировать", k.act("rescan_presets"))
 
-    incy = bool(state.incy_installed)
-    add("info" if incy else "warn", "INCY (VPN)",
-        state.incy_exe if incy else "не найден: " + str(state.incy_exe),
-        "Указать путь", k.act("go_settings"))
-
-    add("info", "Порт VPN",
-        "127.0.0.1:{}{}".format(state.incy_port,
-                                " слушает" if state.vpn_port_open else " не слушает"))
+    vpn_info = state.vpn_info
+    provider = str(vpn_info.get("provider") or "не выбран")
+    address = state.vpn_address or str(vpn_info.get("note") or "адрес неизвестен")
+    add("info" if vpn_info.get("running") else "warn", "VPN-клиент",
+        f"{provider} · {address}",
+        "Открыть клиент" if vpn_info.get("running") else "Выбрать",
+        k.act("vpn_open_client") if vpn_info.get("running") else k.act("go_settings"))
+    add("info" if vpn_info.get("running") else "warn", "Порт VPN",
+        f"{vpn_info.get('host') or '127.0.0.1'}:{vpn_info.get('port') or 0} "
+        + ("слушает" if vpn_info.get("running") else "не слушает"),
+        "Проверить", k.act("vpn_detect"))
 
     driver = str(state.driver_state)
     add("info" if driver.upper() == "RUNNING" else "warn", "Драйвер WinDivert", driver,
@@ -206,7 +209,7 @@ def build_diagnostics(state) -> str:
         "Настройки", k.act("go_settings"))
 
     add("info", "Системный прокси",
-        f"включён: socks=127.0.0.1:{state.incy_port}" if state.config.system_proxy
+        f"включён: {state.vpn_address or 'адрес не выбран'}" if state.config.system_proxy
         else "выключен", "Настройки", k.act("go_settings"))
 
     add("warn" if state.save_failed else "info", "Сохранение настроек",
@@ -256,7 +259,7 @@ def build_diagnostics(state) -> str:
     add("info", "Вывод winws2",
         "есть строки (см. журнал)" if state.winws_output else "пока пусто",
         "Показать", k.act("show_winws_output"))
-    add("info", "TUN (INCY)", state.tun_text, "Открыть INCY", k.act("open_incy"))
+    add("info", "TUN", state.tun_text, "Настройки", k.act("go_settings"))
     add("info", "Обновление zapret", "Скачать последний релиз с GitHub и переключиться",
         "Обновить", k.act("update_zapret"))
     add("info", "Настройки", str(state.store.path), "Открыть файл", k.act("open_config"))
@@ -278,11 +281,10 @@ def build_diagnostics(state) -> str:
                    "</span></div>")
 
     note_card = k.card(
-        '<p class="inline-note">Данные INCY: маршрут Discord идёт через прокси (не direct), '
-        "системный прокси в Windows выключен, TUN не включён. Поэтому клиент Discord ходит "
-        "напрямую — включите «Системный прокси на SOCKS INCY» или TUN в INCY. Если и через "
-        "VPN Discord недоступен, выходной узел не пускает Cloudflare — смените сервер в "
-        "INCY.</p>")
+        '<p class="inline-note">Discord идёт напрямую, если системный прокси и TUN '
+        "выключены. Включите «Системный прокси» в настройках или TUN — трафик пойдёт "
+        "через выбранный VPN-клиент (Xray, INCY или сторонний). Если через VPN Discord "
+        "всё равно недоступен, выходной узел не пускает Cloudflare — смените сервер.</p>")
 
     history = state.scan_history_rows()
     history_card = ""

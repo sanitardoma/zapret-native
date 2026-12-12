@@ -133,6 +133,7 @@ class Config:
     autopilot_cooldown_minutes: int = 30
     browser_vpn_mode: str = "off"
     browser_vpn_backup: str = ""
+    browser_vpn_port: int = 0
     browser_voice: bool = False
     watchdog: bool = True
     watchdog_restarts: int = 3
@@ -165,6 +166,12 @@ class Config:
     update_manifest_url: str = "https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest-python.json"
     update_checked_at: float = 0.0
     check_app_updates: bool = True
+    vpn_provider: str = "auto"
+    vpn_host: str = "127.0.0.1"
+    vpn_port: int = 0
+    vpn_kind: str = "socks5"
+    vpn_exe: str = ""
+    vpn_args: str = ""
     incy_exe: str = ""
     incy_port: int = 10808
     xray_exe: str = ""
@@ -196,6 +203,15 @@ class Config:
         self.last_speed_mbps = _as_int(self.last_speed_mbps, 0)
         self.config_version = _as_int(self.config_version, 4)
         self.incy_port = _as_int(self.incy_port, 10808)
+        if str(self.vpn_provider).lower() not in {"auto", "xray", "incy", "custom"}:
+            self.vpn_provider = "auto"
+        if str(self.vpn_kind).lower() not in {"socks5", "http"}:
+            self.vpn_kind = "socks5"
+        self.vpn_host = str(self.vpn_host or "127.0.0.1").strip() or "127.0.0.1"
+        if self.vpn_host not in {"127.0.0.1", "::1", "localhost"}:
+            # Наружу не ходим: локальный прокси должен быть только на этом ПК.
+            self.vpn_host = "127.0.0.1"
+        self.vpn_port = max(0, min(65535, _as_int(self.vpn_port, 0)))
         if not self.zapret_dir:
             self.zapret_dir = autodetect_zapret_dir()
         self.scan_runs = max(self.scan_runs, 1)

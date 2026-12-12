@@ -1,14 +1,15 @@
 # Запрет — обход блокировок DPI для Windows
 
 [![build](https://github.com/sanitardoma/zapret-native/actions/workflows/build.yml/badge.svg)](../../actions)
-[![version](https://img.shields.io/badge/version-4.6.1-2ea043)](../../releases)
-[![python](https://img.shields.io/badge/python-4.6.1%20web--UI-3776ab)](python/)
+[![version](https://img.shields.io/badge/version-4.7.0-2ea043)](../../releases)
+[![python](https://img.shields.io/badge/python-4.7.0%20web--UI-3776ab)](python/)
 [![platform](https://img.shields.io/badge/c%23-WPF-555)](native/)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4)](#требования)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Обход блокировок DPI на Windows: [zapret](https://github.com/Flowseal/zapret-discord-youtube)
-(winws2), VPN-клиенты **INCY** и **Xray** (VLESS / VMess / Trojan / Shadowsocks), полный
+(winws2), VPN: встроенный **Xray**, **INCY** и любой локальный SOCKS5/HTTP-клиент (v2rayN,
+NekoRay, Clash/Mihomo, sing-box, Hiddify, Shadowsocks, Outline), полный
 **TUN-режим** (tun2socks + wintun), Telegram-мост [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)
 и список заблокированных доменов **Re:filter** (~81 тыс.). Есть менеджер компонентов:
 программа сама проверяет версии и обновляет zapret, Xray, tg-ws-proxy, tun2socks и список.
@@ -17,8 +18,8 @@
 (CSS и разметка, MIT): схема путей со скоростями по каждому маршруту, чипы сценариев,
 профили сервисов, аккордеоны настроек.
 
-- **[`python/`](python/)** — **основная версия 4.6.1**: web-UI (pywebview) и tkinter-GUI;
-- **[`native/`](native/)** — C#/WPF-версия 4.6.1 (вторичная: тот же номер, интерфейс WPF).
+- **[`python/`](python/)** — **основная версия 4.7.0**: web-UI (pywebview) и tkinter-GUI;
+- **[`native/`](native/)** — C#/WPF-версия 4.7.0 (вторичная: тот же номер, интерфейс WPF).
 
 Все релизы нумеруются единым `vX.Y.Z` и содержат `ZapretPython.exe` и
 `ZapretNative-X.Y.Z.zip`. Всё работает локально: без аккаунтов, облака и телеметрии.
@@ -35,7 +36,7 @@
 - **Telegram грузится** — встроен мост `tg-ws-proxy`: скачивание, запуск, ссылка `tg://`
   и открытие в Telegram в один клик.
 - **Игры с античитом** — пауза обхода на время античита, VPN-режим только для нужного.
-- **Сайт блокируют целиком** — VPN: INCY или Xray (импорт `vless://`, `vmess://`,
+- **Сайт блокируют целиком** — VPN: Xray, INCY или свой клиент (импорт `vless://`, `vmess://`,
   `trojan://`, `ss://` и подписок), локальный SOCKS5; для игр с античитом — TUN-режим.
 - **Нужен список заблокированных сайтов** — Re:filter (~81 тыс. доменов) скачивается
   и обновляется из программы, маршрут по списку виден на схеме.
@@ -65,7 +66,9 @@
   без секретов.
 
 **VPN, Telegram, телефон**
-- INCY: запуск/остановка, порт SOCKS5, диагностика маршрута Discord, режим туннеля.
+- VPN: автоопределение запущенного локального прокси (v2rayN, NekoRay, Clash/Mihomo,
+  sing-box, Hiddify, Shadowsocks, Outline), режимы Xray и INCY, порт SOCKS5,
+  диагностика маршрута Discord, TUN через выбранный прокси.
 - Telegram: скачивание `tg-ws-proxy` (с проверкой SHA-256), запуск, перехват ссылки
   `tg://` из конфига прокси, открытие в Telegram, сторож и перезапуск.
 - LAN-прокси для телефона: обязательный пароль (DPAPI), по умолчанию только localhost,
@@ -95,7 +98,7 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 в корне репозитория.
 ## Две версии
 
-- **[`python/`](python/)** — **основная версия 4.6.1**: полный набор функций, web-UI и tkinter-GUI;
+- **[`python/`](python/)** — **основная версия 4.7.0**: полный набор функций, web-UI и tkinter-GUI;
   все релизы — единые `vX.Y.Z` с двумя артефактами.
 - **[`native/`](native/)** — C#/WPF-версия (вторичная): те же функции, поддерживается по мере переноса из Python.
   Подробности — [python/README.md](python/README.md).
@@ -116,13 +119,13 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 - Права администратора — для запуска `winws2`/WinDivert (UAC запрашивается при старте).
 - [zapret 2.0.0+](https://github.com/Flowseal/zapret-discord-youtube) — папка с
   `winws2.exe`, `lua`, `lists` (путь выбирается в мастере первого запуска).
-- Опционально: INCY (`incy.exe`) для VPN и `tg-ws-proxy` для Telegram — программа
-  умеет скачать `tg-ws-proxy` сама.
+- Опционально: сторонний VPN-клиент (любой локальный SOCKS5/HTTP) и `tg-ws-proxy`
+  для Telegram — мост программа умеет скачать сама.
 
 ## Быстрый старт (Python — основная версия)
 
 1. Скачайте `ZapretPython.exe` из [последнего python-релиза](../../releases)
-   (`v4.6.1`).
+   (`v4.7.0`).
 2. Запустите **от имени администратора** (нужен драйвер WinDivert).
 3. Мастер первого запуска: укажите папку zapret (или «Скачать zapret») → проверьте драйвер →
    «Готово».
@@ -131,7 +134,7 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 5. Для Telegram: **VPN → Telegram → «Скачать tg-ws-proxy» → «Включить мост» →
    «Открыть в Telegram»**.
 
-C#-версия (вторичная) запускается так же: `ZapretNative-4.6.1.zip` → `ZapretNative.exe`
+C#-версия (вторичная) запускается так же: `ZapretNative-4.7.0.zip` → `ZapretNative.exe`
 (UAC → «Да»), шаги мастера те же.
 
 ## Сборка из исходников
@@ -192,7 +195,7 @@ Python-версия: `%LOCALAPPDATA%\ZapretPy\config.json`, журнал ряд�
   устройстве и зависит от провайдера.
 - Обход DPI не гарантирует доступ ко всему: часть блокировок делается на уровне
   IP/ASN, тогда нужен VPN (INCY) или другой выходной узел.
-- TUN в INCY переключается в самом INCY; программа показывает состояние и открывает клиент.
+- TUN поднимает программа (tun2socks) через выбранный SOCKS5-прокси; у INCY есть и свой TUN.
 - Локализация: английский интерфейс покрывает навигацию, заголовки и кнопки; длинные
   подсказки остаются на русском.
 - Windows-only, подпись кода отсутствует (SmartScreen может предупредить).
@@ -203,7 +206,7 @@ Python-версия: `%LOCALAPPDATA%\ZapretPy\config.json`, журнал ряд�
 запуске). Целостность проверяется по SHA-256:
 
 ```powershell
-Get-FileHash .\ZapretNative-4.6.1.zip -Algorithm SHA256
+Get-FileHash .\ZapretNative-4.7.0.zip -Algorithm SHA256
 # сверьте с dist/SHA256SUMS.txt или полем digest в релизе
 ```
 
@@ -229,7 +232,7 @@ Get-FileHash .\ZapretNative-4.6.1.zip -Algorithm SHA256
   проект. Код не копировался: bypass-tray написан на Python, здесь — C#/WPF.
 - [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — zapret и пресеты.
 - [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) — локальный MTProto-прокси.
-- INCY — VPN-клиент (не входит в репозиторий).
+- INCY и сторонние VPN-клиенты — не входят в репозиторий.
 
 ## Лицензия
 
