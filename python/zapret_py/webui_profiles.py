@@ -81,8 +81,41 @@ def build_profiles(state) -> str:
     return k.col(0, k.m(header, bottom=14), grid, k.spacer(6), footer)
 
 
+def _xray_card(state) -> str:
+    servers = list(getattr(state.config, "servers", None) or [])
+    names = state.xray_server_names
+    running = state.xray_running
+    state_text = k.t(
+        f"SOCKS5 127.0.0.1:{state.config.xray_port} · " +
+        ("подключён" if running else "остановлен") +
+        (f" · серверов {len(servers)}" if servers else " · серверов пока нет"),
+        12, k.c(k.BLUE) if running else k.c(k.TEXT_MUTE), k="xrayState")
+    buttons = []
+    if state.xray_ready:
+        buttons.append(k.button("Отключить Xray" if running else "Подключить Xray", not running,
+                                a=k.act("xray_toggle")))
+    else:
+        buttons.append(k.button("Скачать Xray", True, a=k.act("xray_download")))
+    if names:
+        buttons.append(k.ghost("Сменить сервер", a=k.act("cfg_pick", "xray_server")))
+    content = k.col(
+        0,
+        k.card_header("Свой VPN (Xray)",
+                      "Вставьте vless://, vmess://, trojan://, ss:// или ссылку на подписку", None),
+        k.text_input(str(getattr(state.config, "xray_link_input", "") or ""),
+                     name="xray_link_input", width=640,
+                     placeholder="vless://… или https://подписка"),
+        k.m(k.row(10, k.button("Добавить ссылку", True, a=k.act("xray_add")),
+                  k.ghost("Очистить список", a=k.act("xray_clear"))), top=8),
+        k.m(state_text, top=10),
+        k.m(k.row(10, *buttons), top=8) if buttons else "",
+    )
+    return k.card(content, 18)
+
+
 def build_vpn(state) -> str:
-    return k.col(0, k.m(_connect_card(state), bottom=14), k.m(_telegram_card(state), bottom=14),
+    return k.col(0, k.m(_connect_card(state), bottom=14), k.m(_xray_card(state), bottom=14),
+                    k.m(_telegram_card(state), bottom=14),
                  _help_card())
 
 

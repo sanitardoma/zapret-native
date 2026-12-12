@@ -167,6 +167,11 @@ class Config:
     check_app_updates: bool = True
     incy_exe: str = ""
     incy_port: int = 10808
+    xray_exe: str = ""
+    xray_port: int = 10818
+    xray_link_input: str = ""
+    xray_server: str = ""
+    xray_auto_start: bool = False
     quic_discord: bool = False
     wizard_done: bool = False
     tray: bool = True

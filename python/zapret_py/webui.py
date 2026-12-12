@@ -183,6 +183,10 @@ class UiState:
         self.scanner = scanner
         self.incy = incy
         self.tg = telegram
+
+        from .xray import XrayClient
+
+        self.xray = XrayClient(config, journal, store.path.parent)
         self.checks = ChecksView()
         self.scan = ScanView(self)
         self.lan = LanProxy(config, journal)
@@ -602,6 +606,67 @@ class UiState:
         _, error = self.start_preset(preset)
         return error
 
+    def act_xray_add(self) -> dict[str, Any]:
+        from . import xray
+
+        raw = str(getattr(self.state.config, "xray_link_input", "") or "").strip()
+        if not raw:
+            return self._render()
+        if raw.startswith("http"):
+            servers, error = xray.fetch_subscription(raw)
+            if error:
+                self.state.journal.warn("Xray: " + error)
+        else:
+            server = xray.parse_link(raw)
+            servers = [server] if server else []
+            if not server:
+                self.state.journal.warn("Xray: ссылка не распознана")
+        added = 0
+        for server in servers:
+            link = str(server.get("link") or "")
+            if not link:
+                continue
+            if not any(str(item.get("link") or "") == link for item in self.state.config.servers):
+                self.state.config.servers.append(server)
+                added += 1
+        if added:
+            self.state.config.xray_server = str(servers[0].get("name") or "")
+            self.state.journal.info(f"Xray: добавлено серверов {added}")
+        self.state.config.xray_link_input = ""
+        self.state.save()
+        return self._render()
+
+    def act_xray_clear(self) -> dict[str, Any]:
+        self.state.xray.stop()
+        self.state.config.servers = []
+        self.state.config.xray_server = ""
+        self.state.save()
+        return self._render()
+
+    def act_xray_download(self) -> dict[str, Any]:
+        self.state.journal.info("Xray: скачиваю ядро с GitHub…")
+
+        def worker() -> None:
+            ok, result = self.state.xray.download()
+            if ok:
+                self.state.journal.info(f"Xray готов: {result}")
+                self.state.save()
+            else:
+                self.state.journal.error("Xray: " + result)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self._render()
+
+    def act_xray_toggle(self) -> dict[str, Any]:
+        if self.state.xray.running:
+            self.state.xray.stop()
+            self.state.journal.info("Xray остановлен")
+        else:
+            ok, error = self.state.xray.start()
+            if not ok:
+                self.state.journal.error("Xray: " + error)
+        return self._render()
+
     def toggle_vpn(self) -> str:
         if self.incy.running:
             self.incy.stop()
@@ -698,6 +763,25 @@ class UiState:
     @property
     def incy_running(self) -> bool:
         return bool(self._cached("incy", 2.0, lambda: self.incy.running))
+
+    @property
+    def xray_running(self) -> bool:
+        return bool(self.xray.running)
+
+    @property
+    def xray_ready(self) -> bool:
+        return bool(self.xray.exe_path)
+
+    @property
+    def xray_server_names(self) -> list[str]:
+        return [str(item.get("name") or "") for item in self.config.servers
+                if str(item.get("name") or "")]
+
+    @property
+    def xray_server_index(self) -> int:
+        names = self.xray_server_names
+        current = str(getattr(self.config, "xray_server", "") or "")
+        return names.index(current) if current in names else 0
 
     @property
     def vpn_port_open(self) -> bool:
@@ -1496,7 +1580,10 @@ class Api:
             "autostart_boot": ["0", "1"],
         }
         config = self.state.config
-        if key == "preset":
+        if key == "xray_server":
+            options = self.state.xray_server_names
+            index = self.state.xray_server_index
+        elif key == "preset":
             options = self.state.preset_options
             index = self.state.preset_index
         else:
@@ -1518,7 +1605,9 @@ class Api:
             return {}
         index = (index + (1 if direction > 0 else -1)) % len(options)
         choice = options[index]
-        if key == "preset":
+        if key == "xray_server":
+            config.xray_server = choice
+        elif key == "preset":
             config.preset = choice
         elif key == "scan_runs":
             config.scan_runs = int(choice)
