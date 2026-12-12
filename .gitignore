@@ -30,3 +30,5 @@ python/build/
 python/dist/
 python/.tmp/
 python/.pytest_cache/
+# резервные копии конфига
+*.json.bak
