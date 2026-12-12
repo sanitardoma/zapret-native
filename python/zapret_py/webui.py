@@ -248,12 +248,30 @@ class UiState:
     def elevated(self) -> bool:
         return is_admin()
 
+    @property
+    def vpn_running(self) -> bool:
+        return bool(self.incy_running or self.xray_running)
+
+    @property
+    def vpn_provider(self) -> str:
+        if self.xray_running:
+            return "Xray"
+        if self.incy_running:
+            return "INCY"
+        return ""
+
+    @property
+    def vpn_port(self) -> int:
+        if self.xray_running:
+            return int(getattr(self.config, "xray_port", 10818) or 10818)
+        return int(self.incy_port)
+
     def mode_text(self) -> str:
-        if self.engine_running and self.incy_running:
+        if self.engine_running and self.vpn_running:
             return "Обход DPI + VPN"
         if self.engine_running:
             return "Обход DPI"
-        if self.incy_running:
+        if self.vpn_running:
             return "VPN"
         return "Прямой путь"
 
@@ -262,7 +280,7 @@ class UiState:
             return "запуск обхода…"
         if self.engine_running:
             return "обход включён"
-        if self.incy_running:
+        if self.vpn_running:
             return "только VPN"
         return "обход выключен"
 

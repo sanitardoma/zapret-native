@@ -97,7 +97,7 @@
   "speed_history": [],
   "scan_history": [
     {
-      "at": 1797076749.5178182,
+      "at": 1797078659.228264,
       "preset": "general.bat",
       "ok": 12,
       "total": 12,
@@ -169,6 +169,11 @@
   "check_app_updates": true,
   "incy_exe": "",
   "incy_port": 10808,
+  "xray_exe": "",
+  "xray_port": 10818,
+  "xray_link_input": "",
+  "xray_server": "",
+  "xray_auto_start": false,
   "quic_discord": false,
   "wizard_done": false,
   "tray": true,

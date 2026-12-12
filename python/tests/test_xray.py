@@ -72,3 +72,11 @@ def test_build_config_vless() -> None:
     assert outbound["settings"]["vnext"][0]["address"] == "example.com"
     assert outbound["streamSettings"]["network"] == "ws"
     assert outbound["streamSettings"]["security"] == "tls"
+
+def test_home_diagram_has_xray() -> None:
+    from zapret_py import webui
+
+    state = webui._demo_state("home")
+    html = webui._render_screen(state)
+    assert "Xray" in html
+    assert "VPN" in html

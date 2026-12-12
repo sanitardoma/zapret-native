@@ -186,8 +186,14 @@ def _build_diagram(state) -> str:
     canvas = k.place(canvas, k.chip("Включить обход", False, a=k.act("toggle_bypass"),
                                     k="bypassChipText", box_k="bypassChip"), 240, 120)
 
-    vpn_state = k.t("отключён", 12, k.c(k.TEXT_MUTE), wrap=False, k="vpnState")
-    vpn_port = k.t(f"SOCKS5 127.0.0.1:{state.incy_port}", 10.5, k.c(k.TEXT_MUTE), wrap=False, k="vpnPort")
+    vpn_active = bool(getattr(state, "vpn_running", state.incy_running))
+    provider = str(getattr(state, "vpn_provider", "") or "")
+    vpn_state_text = ("подключён · " + provider) if vpn_active else "отключён"
+    vpn_state = k.t(vpn_state_text, 12,
+                    k.c(k.BLUE) if vpn_active else k.c(k.TEXT_MUTE), wrap=False, k="vpnState")
+    vpn_port = k.t(
+        f"SOCKS5 127.0.0.1:{getattr(state, 'vpn_port', state.incy_port)}",
+        10.5, k.c(k.TEXT_MUTE), wrap=False, k="vpnPort")
     vpn = k.el(
         k.t("VPN", 13.5, k.c(k.TEXT), weight="semibold", wrap=False)
         + k.m(vpn_state, top=3)
@@ -197,8 +203,10 @@ def _build_diagram(state) -> str:
                   display="flex", flex_direction="column"),
     )
     canvas = k.place(canvas, vpn, 240, 196)
-    canvas = k.place(canvas, k.chip("Подключить VPN", False, a=k.act("toggle_vpn"),
+    vpn_chip_text = "Отключить VPN" if vpn_active else "Подключить VPN"
+    canvas = k.place(canvas, k.chip(vpn_chip_text, False, a=k.act("toggle_vpn"),
                                     k="vpnChipText", box_k="vpnChip"), 240, 294)
+    canvas = k.place(canvas, k.chip("Xray", False, a=k.act("xray_toggle"), k="xrayChip"), 400, 294)
 
     services = k.el(
         k.m(k.t("Трафик", 12, k.c(k.TEXT_MUTE), weight="semibold", wrap=False), bottom=8)
