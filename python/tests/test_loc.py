@@ -48,12 +48,12 @@ def test_lang_normalization() -> None:
 
 def test_kit_translates_labels() -> None:
     loc.set_lang("en")
-    html = webui_kit.t("Главная", 13, "var(--text)")
-    assert "Home" in html
-    assert "Главная" not in html
+    html = webui_kit.button("Профили")
+    assert "Profiles" in html
+    assert "Профили" not in html
     loc.set_lang("ru")
-    html = webui_kit.t("Главная", 13, "var(--text)")
-    assert "Главная" in html
+    html = webui_kit.button("Профили")
+    assert "Профили" in html
 
 
 def test_api_switches_language(tmp_path) -> None:

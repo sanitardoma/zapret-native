@@ -1,361 +1,456 @@
-"""Экраны web-UI: порт native/src/Screens.cs.
+"""Экраны web-UI в стиле bypass-tray (MIT).
 
-Правило паритета: сначала правим C#-версию, потом этот файл. Имена функций и
-порядок элементов повторяют C#, чтобы перенос правок был механическим.
+Разметка повторяет DOM и классы образца (`webui/css`), наполнение — наше:
+схема путей, здоровье, проверки, подбор пресета и скорость.
 """
 from __future__ import annotations
 
 from . import webui_kit as k
-from .webui_diag import build_diagnostics, build_journal
-from .webui_profiles import build_profiles, build_vpn
-from .webui_settings import build_settings
 
-# ---------------------------------------------------------------- Главная
+# Сценарии: ключ, название, что включает (для таблицы «Чем отличаются?»).
 SCENARIOS = [
-    ("auto", "Просто работает", "Пресет general.bat, обход по умолчанию"),
-    ("games", "Игры", "Античит требует TUN — здесь только обход UDP"),
-    ("stream", "Стримы", "Стабильный аплоад, QUIC выключен"),
-    ("max", "Максимум", "Самый агрессивный пресет"),
-    ("browser", "Браузер", "Приоритет HTTPS: QUIC выключен, браузер идёт по TCP 443"),
+    ("auto", "Просто работает", "general.bat, обход по умолчанию", "пресет zapret", "всем"),
+    ("games", "Игры", "обход UDP, TUN для античита", "профиль игры", "играм"),
+    ("stream", "Стримы", "стабильный аплоад, QUIC выключен", "пресет с UDP", "стримам"),
+    ("max", "Максимум", "самый агрессивный пресет", "полный перебор", "сложным сетям"),
+    ("browser", "Браузер", "приоритет HTTPS: QUIC выключен", "пресет browser-only", "браузеру"),
 ]
 
-
-def _service_row(name: str) -> str:
-    return k.el(
-        k.dot(k.c(k.TEXT_MUTE), 6) + k.m(k.t(name, 12, k.c(k.TEXT_DIM), wrap=False), left=7),
-        css_=k.st(display="flex", flex_direction="row", align_items="center", margin="4px 0"),
-    )
+_PATH_LABEL = {"zapret": "через обход DPI", "vpn": "через VPN", "tun": "нужен TUN"}
 
 
-def _build_speed_card(state) -> str:
-    samples = state.speed_samples()
-    header = k.card_header("Скорость", "Последние замеры сторожа скорости", None)
-    if len(samples) < 2:
-        return k.col(0, header, k.small("пока нет замеров — включите обход, сторож замерит скорость автоматически"))
-    maximum = max([item[0] for item in samples] + [1])
-    count = len(samples)
-    points = []
-    for index, (mbps, _at) in enumerate(samples):
-        x = 0.0 if count == 1 else index / (count - 1) * 100.0
-        y = 100.0 - min(100.0, mbps * 100.0 / maximum)
-        points.append(f"{x:.2f},{y:.2f}")
-    chart = (
-        '<svg width="100%" height="56" viewBox="0 0 100 100" preserveAspectRatio="none" '
-        'fill="none"><polyline points="{}" stroke="{}" stroke-width="2" stroke-linejoin="round" '
-        'vector-effect="non-scaling-stroke"/></svg>'.format(" ".join(points), k.c(k.GREEN))
-    )
-    host = k.el(chart, css_=k.st(height="56px", overflow="hidden", margin="4px 0"))
-    caption = k.small("максимум {} Мбит/с · последний {} Мбит/с ({})".format(
-        maximum, samples[0][0], samples[0][1].strftime("%H:%M") if hasattr(samples[0][1], "strftime") else samples[0][1],
-    ))
-    return k.col(0, header, host, caption)
-
-
-def _build_scan_card(state) -> str:
-    scan = state.scan
-    cancel = k.ghost("Остановить", a=k.act("cancel_scan"))
-    cancel = k.el(cancel, css_=k.st(flex="0 0 auto"), k="scanCancel")
-    if not scan.running:
-        cancel = k.el(cancel, css_=k.st(flex="0 0 auto"), k="scanCancel", cls="hidden")
-    scan_button = k.button("Подобрать и включить", True, a=k.act("start_scan"), k="scanButtonText")
-    buttons = k.row(10, scan_button, cancel)
-    auto_switch = k.switch(state.config.auto_scan, a=k.act("cfg_bool", "auto_scan"))
-    parts = [
-        k.card_header("Подбор пресета",
-                      "По очереди включает пресеты, проверяет доступность, меряет пинг и скорость и оставляет лучший",
-                      buttons),
-        k.row_item("Подбирать при включении обхода", "Сначала подбор, потом включение лучшего пресета", auto_switch),
-        k.m(k.small(scan.step_text(), k="scanStep"), top=10),
-        k.m(k.progress(scan.percent(), k="scanBar"), top=6, bottom=8),
-    ]
-    if scan.best_text():
-        parts.append(k.body(scan.best_text(), k="scanBest"))
-    else:
-        parts.append(k.body("", k="scanBest"))
-    if scan.running or scan.done:
-        parts.append(_scan_results(state))
-    else:
-        parts.append(k.el("", k="scanResults"))
-    return k.col(0, *parts)
-
-
-def _scan_results(state) -> str:
-    scan = state.scan
-    rows = []
-    for row in scan.results:
-        is_best = scan.best and row.preset.lower() == scan.best.lower()
-        name_parts = [k.t(row.preset, 12, k.c(k.GREEN) if is_best else k.c(k.TEXT_DIM),
-                          weight="semibold" if is_best else None, wrap=False, trim=True)]
-        if is_best:
-            name_parts.append(k.m(k.badge("лучший", k.c(k.GREEN), k.c(k.GREEN_BG)), left=8))
-        name = k.el(k.el("".join(name_parts), css_=k.st(display="flex", flex_direction="row",
-                                                         align_items="center", min_width="0")),
-                    css_=k.st(display="flex", flex_direction="column", min_width="0"))
-        if row.error:
-            name += k.t(row.error, 10, k.c(k.RED))
-        ok_text = (f"{row.ok} из {row.total}") if row.total > 0 else "—"
-        ping_text = (f"{row.ping} мс") if row.ok > 0 else "—"
-        if row.ok > 0 and row.runs > 1:
-            ping_text += f" · стаб. {round(row.stability * 100)}%"
-        speed_text = (f"{row.mbps:.1f} Мбит/с") if row.mbps > 0 else ("—" if row.ok > 0 else "")
-        rows.append(
-            k.el(
-                k.el(name, css_=k.st(min_width="0", overflow="hidden"))
-                + k.t(ok_text, 11.5, k.c(k.TEXT_DIM) if row.ok > 0 else k.c(k.TEXT_MUTE), wrap=False)
-                + k.t(ping_text, 11.5, k.c(k.TEXT_MUTE), wrap=False)
-                + k.t(speed_text, 11.5, k.c(k.TEXT_MUTE), wrap=False),
-                css_=k.st(display="grid", grid_template_columns="minmax(0,1fr) 92px 86px 96px",
-                          align_items="center", padding="4px 0"),
-            )
-        )
-    return k.el("".join(rows), css_=k.st(display="flex", flex_direction="column"), k="scanResults")
-
-
-def _build_health_card(state) -> str:
-    health = state.health()
-    if health["has_data"]:
-        score_color = k.c(k.GREEN) if health["score"] >= 60 else (
-            k.c(k.AMBER) if health["score"] >= 40 else k.c(k.RED))
-        score_text = str(health["score"])
-        label_text = health["label"]
-        breakdown = health["breakdown"]
-    else:
-        score_color = k.c(k.TEXT_MUTE)
-        score_text = "—"
-        label_text = "нет данных"
-        breakdown = "Запустите проверку на Главной — оценка появится сразу"
-    score = k.t(score_text, 34, score_color, weight="semibold", wrap=False, k="healthScore")
-    text = k.el(
-        k.t(label_text, 14, k.c(k.TEXT), wrap=False, k="healthLabel")
-        + k.t(breakdown, 11.5, k.c(k.TEXT_MUTE), k="healthBreakdown"),
-        css_=k.st(display="flex", flex_direction="column"),
-    )
-    content = k.col(
-        0,
-        k.card_header("Здоровье соединения",
-                      "Одна цифра: доступность, скорость, пинг и стабильность", None),
-        k.el(score + k.m(text, left=14, top=2),
-             css_=k.st(display="flex", flex_direction="row", align_items="flex-start")),
-        k.m(k.t("По дням: " + state.health_days_summary(), 11, k.c(k.TEXT_MUTE), k="healthDays"), top=8),
-        k.small("Считается по последним проверкам, замеру скорости и стабильности пресета — без обращения к сети."),
-    )
-    return k.m(k.card(content, 18), bottom=14)
-
-
-def _node_card(title: str, status: str, detail: str, active: bool, key: str) -> str:
-    color = k.c(k.GREEN) if active else k.c(k.TEXT_MUTE)
-    return k.el(
-        k.t(title, 13.5, k.c(k.TEXT), weight="semibold", wrap=False)
-        + k.m(k.t(status, 12, color, wrap=False, k=key), top=3)
-        + k.m(k.t(detail, 10.5, k.c(k.TEXT_MUTE), wrap=False, trim=True), top=2),
-        css_=k.st(width="230px", height="92px", border_radius="12px", background=k.c(k.RAISED),
-                  border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 14px",
-                  display="flex", flex_direction="column"),
-    )
-
-
-def _traffic_card(title: str, lines: list[str], button: bool = True) -> str:
-    body = k.t(title, 13, k.c(k.TEXT), weight="semibold", wrap=False)
-    for line in lines:
-        body += k.m(k.t(line, 10.5, k.c(k.TEXT_MUTE), wrap=True), top=3)
-    if button:
-        body += k.m(k.ghost("Проверить", a=k.act("run_checks", False)), top=8)
-    return k.el(body, css_=k.st(border_radius="12px", background=k.c(k.RAISED),
-                                border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 12px"))
-
-
-def _help_block(state) -> str:
-    if not getattr(state, "_diagram_help", False):
+# ---------------------------------------------------------------- помощники
+def _rate_text(mbps: float) -> str:
+    value = float(mbps or 0)
+    if value <= 0:
         return ""
-    return k.m(k.card(k.col(0, k.card_header("Чем отличаются?", "Коротко о путях", None),
-                            k.body("Обход DPI — zapret/winws2, трафик идёт напрямую, но разметка "
-                                   "мешает провайдеру резать соединение. VPN — локальный SOCKS5 "
-                                   "(INCY или Xray), весь трафик уходит через выбранный сервер. "
-                                   "TUN нужен играм с античитом; в этой сборке он пока не перенесён.")), 16),
-                top=10)
+    if value < 1:
+        return f"↓ {value * 1000:.0f} Кбит/с"
+    return f"↓ {value:.1f} Мбит/с"
 
 
-def _check_line(state, name: str) -> tuple[str, bool | None, str]:
+def _check(state, name: str) -> tuple[str, bool | None, str]:
     for item in state.checks:
         if str(item.get("name", "")).lower() == name.lower():
-            return ("работает" if item.get("ok") else "не работает",
-                    bool(item.get("ok")), f"{int(item.get('ms') or 0)} мс")
+            ok = bool(item.get("ok"))
+            return ("работает" if ok else "не работает", ok, f"{int(item.get('ms') or 0)} мс")
     return ("не проверено", None, "")
 
 
-def _path_row(chip: str, node: str, traffic: str) -> str:
-    return k.m(k.el(chip + node + traffic, css_=k.st(
-        display="grid", grid_template_columns="150px 240px minmax(0,1fr)",
-        gap="12px", align_items="center")), bottom=10)
+def _dot_kind(ok: bool | None) -> str:
+    if ok is None:
+        return "off"
+    return "on" if ok else "bad"
 
 
-def _build_diagram(state) -> str:
+def _map_dest(title: str, *, owner: str, status_word: str = "", tone: str = "",
+              detail: str = "", probe: dict | None = None, dest_id: str = "") -> str:
+    parts = [f'<span class="map-dest__title">{k.esc(title)}</span>']
+    if status_word:
+        parts.append(f'<span class="map-dest__state map-dest__state--{tone or "unknown"}">'
+                     f'<span class="dot dot--{_dot_kind(tone == "ok" if tone else None)}"></span>'
+                     f'{k.esc(status_word)}</span>')
+    if detail:
+        parts.append(f'<span class="map-dest__detail">{k.esc(detail)}</span>')
+    if probe:
+        parts.append(f'<span class="map-dest__probe">'
+                     f'{k.button("Проверить", small=True, a=probe)}</span>')
+    attrs = f' data-dest="{k.esc(dest_id or title)}" data-owner="{k.esc(owner)}"'
+    return f'<article class="map-dest"{attrs}>{"".join(parts)}</article>'
+
+
+def _profile_dest(title: str, *, owner: str, badge: str = "", detail: str = "") -> str:
+    badge_html = f'<span class="map-dest__badge">{k.esc(badge)}</span>' if badge else ""
+    detail_html = f'<span class="map-dest__detail">{k.esc(detail)}</span>' if detail else ""
+    return (f'<article class="map-dest map-dest--profile" data-dest="profile:{k.esc(title)}" '
+            f'data-owner="{k.esc(owner)}">{badge_html}'
+            f'<span class="map-dest__title">{k.esc(title)}</span>{detail_html}</article>')
+
+
+def _map_node(key: str, icon_name: str, title: str, *, dot_kind: str, active: bool,
+              muted: bool, body: str, profiles: str = "") -> str:
+    cls = "map-node"
+    if key in ("wan", "direct", "zapret", "vpn", "tgws", "tun"):
+        cls += f" map-node--{key}"
+    if active:
+        cls += " is-active"
+    if muted:
+        cls += " is-muted"
+    profiles_html = f'<div class="map-node__profiles">{profiles}</div>' if profiles else ""
+    return (f'<article class="{cls}" id="dash-node-{key}">'
+            f'<div class="map-node__head">'
+            f'<span class="map-node__icon">{k.icon(icon_name, "icon icon--sm")}</span>'
+            f'<span class="map-node__title">{k.esc(title)}</span>'
+            f'<span class="dot dot--{dot_kind}" id="dash-dot-{key}"></span></div>'
+            f'<div class="map-node__body">{body}</div>{profiles_html}</article>')
+
+
+def _map_chip(key: str, label: str, *, active: bool, a: dict | None = None,
+              disabled: bool = False) -> str:
+    import json
+
+    cls = f"map-chip map-chip--{key}" + (" is-active" if active else " is-muted")
+    extra = ' disabled' if disabled else ""
+    action = k.esc(a["a"]) if a else ""
+    args = k.esc(json.dumps(a["args"] if a else [], ensure_ascii=False))
+    return (f'<button class="{cls}" id="dash-chip-{key}" type="button" '
+            f'data-a="{action}" data-args="{args}"{extra}>'
+            f'<span class="map-chip__dot"></span>'
+            f'<span class="map-chip__label">{k.esc(label)}</span></button>')
+
+
+def _metrics(mbps: float, ping: int = 0) -> str:
+    lines = []
+    rate = _rate_text(mbps)
+    if rate:
+        lines.append(rate)
+    if ping:
+        lines.append(f"пинг {int(ping)} мс")
+    if not lines:
+        return ""
+    return '<div class="map-node__metrics">' + "".join(
+        f"<span>{k.esc(line)}</span>" for line in lines) + "</div>"
+
+
+# ---------------------------------------------------------------- Главная
+def _scenario_chips(state) -> str:
+    active = str(getattr(state.config, "scenario", "auto") or "auto").lower()
+    chips = []
+    for key, title, *_rest in SCENARIOS:
+        cls = "scenario-chip" + (" is-active" if key == active else "")
+        chips.append(f'<button class="{cls}" type="button" data-a="apply_scenario" '
+                     f'data-args=\'["{key}"]\' aria-pressed="{"true" if key == active else "false"}">'
+                     f'{k.esc(title)}</button>')
+    return f'<div class="scenario-chips" id="dash-scenarios">{"".join(chips)}</div>'
+
+
+def _scenario_compare() -> str:
+    rows = "".join(
+        f'<tr><th scope="row">{k.esc(title)}</th><td>{k.esc(what)}</td>'
+        f'<td>{k.esc(needs)}</td><td>{k.esc(who)}</td></tr>'
+        for _key, title, what, needs, who in SCENARIOS
+    )
+    return (f'<div class="scenario-compare" id="dash-scenario-compare-panel">'
+            f'<table class="scenario-table"><thead><tr><th scope="col">Сценарий</th>'
+            f'<th scope="col">Что включает</th><th scope="col">Что нужно</th>'
+            f'<th scope="col">Для кого</th></tr></thead><tbody>{rows}</tbody></table></div>')
+
+
+def _diagram(state) -> str:
+    bypass = state.engine_running
+    vpn = state.vpn_running
+    tg = state.tg_running
+    direct_active = not bypass and not vpn
+    preset = state.config.preset or ""
+    presets_count = len(getattr(state.config, "presets", None) or [])
     samples = state.speed_samples()
-    speed_text = f"↓ {samples[-1][0]:.1f} Мбит/с" if samples else ""
-    active_scenario = str(getattr(state.config, "scenario", "auto") or "auto").lower()
-    tabs = k.el("".join(
-        k.chip(title, key == active_scenario, a=k.act("apply_scenario", key))
-        for key, title, _hint in SCENARIOS
-    ), css_=k.st(display="flex", flex_direction="row", gap="8px", flex_wrap="wrap"))
+    mbps = float(samples[0][0]) if samples else 0.0
+    health = state.health()
+    ping = int(health.get("ping") or 0)
 
-    internet = k.el(
-        k.row(8, k.dot(k.c(k.GREEN), 8), k.t("Интернет", 13, k.c(k.TEXT), weight="semibold", wrap=False))
-        + k.m(k.t("маршрут по умолчанию", 10.5, k.c(k.TEXT_MUTE)), top=4)
-        + k.m(k.t("всё в порядке" if (state.engine_running or state.vpn_running) else "прямой путь", 12,
-                  k.c(k.GREEN) if (state.engine_running or state.vpn_running) else k.c(k.TEXT_MUTE)), top=2)
-        + (k.m(k.t(speed_text, 10.5, k.c(k.TEXT_MUTE), k="internetSpeed"), top=2) if speed_text else ""),
-        css_=k.st(width="170px", border_radius="12px", background=k.c(k.RAISED),
-                  border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 12px"),
+    yt_word, _yt_ok, yt_ms = _check(state, "YouTube")
+    dc_word, _dc_ok, dc_ms = _check(state, "Discord")
+    tg_word, tg_ok, _tg_ms = _check(state, "Telegram")
+
+    if health.get("has_data"):
+        score = int(health.get("score") or 0)
+        if score >= 70:
+            wan_main, wan_dot = "всё в порядке", "on"
+        elif score >= 40:
+            wan_main, wan_dot = "есть предупреждения", "wait"
+        else:
+            wan_main, wan_dot = "есть ошибки", "bad"
+    else:
+        wan_main, wan_dot = "проверка не проходила", "off"
+    wan_body = ('<div class="map-node__meta">маршрут по умолчанию</div>'
+                f'<div class="map-node__main">{k.esc(wan_main)}</div>' + _metrics(mbps))
+
+    direct_body = ('<div class="map-node__meta">оценка</div>' + _metrics(mbps, ping))
+    zapret_body = (f'<div class="map-node__main">пресетов: {presets_count}</div>'
+                   f'<div class="map-node__meta">пресет: {k.esc(preset or "не выбран")}</div>')
+    if state.scan.running:
+        zapret_body += '<div class="map-node__meta">идёт подбор…</div>'
+    vpn_body = (f'<div class="map-node__main">{k.esc("подключён" if vpn else "отключён")}</div>'
+                f'<div class="map-node__meta">SOCKS5 127.0.0.1:{state.vpn_port}</div>'
+                f'<div class="map-node__meta">{k.esc(state.vpn_provider or "VPN")}</div>')
+    tg_body = (f'<div class="map-node__main">{"порт 127.0.0.1:" + str(state.tg_port) if tg else "остановлен"}</div>'
+               '<div class="map-node__meta">локальный MTProto-мост</div>')
+    tun_body = ('<div class="map-node__main">не поддерживается</div>'
+                '<div class="map-node__meta">нужен wintun + tun2socks</div>')
+
+    # Включённые профили — чипы внутри узлов и карточки в колонке адресатов.
+    from .webui_profiles import PROFILES
+
+    chip_rows = {"zapret": [], "vpn": [], "tun": []}
+    for profile_id, title, _text, badge, _needs_vpn, _default in PROFILES:
+        if not state.profile_on(profile_id):
+            continue
+        owner = "tun" if "TUN" in badge else ("vpn" if "VPN" in badge else "zapret")
+        chip_rows[owner].append(
+            f'<span class="map-profile" title="{k.esc(title)}">'
+            f'<span class="map-profile__icon">'
+            f'{k.icon({"zapret": "zap", "vpn": "lock", "tun": "route"}[owner])}</span>'
+            f'<span class="map-profile__name">{k.esc(title)}</span></span>')
+
+    dests = {"direct": [], "zapret": [], "vpn": [], "tgws": []}
+    dests["direct"].append(_map_dest("Остальные сайты", owner="direct",
+                                     status_word="доступно" if direct_active else "напрямую",
+                                     tone="ok" if direct_active else "",
+                                     detail="без обхода и VPN"))
+    dests["zapret"].append(_map_dest(
+        "YouTube", owner="zapret", status_word=yt_word,
+        tone="" if _yt_ok is None else ("ok" if _yt_ok else "fail"),
+        detail="" if not yt_ms else f"ответ {yt_ms}",
+        probe=k.act("run_checks", True)))
+    dests["zapret"].append(_map_dest(
+        "Discord", owner="zapret", status_word=dc_word,
+        tone="" if _dc_ok is None else ("ok" if _dc_ok else "fail"),
+        detail="" if not dc_ms else f"ответ {dc_ms}",
+        probe=k.act("run_checks", True)))
+    dests["vpn"].append(_map_dest(
+        "Заблокированные сайты", owner="vpn",
+        status_word=("через VPN" if vpn else "VPN отключён"),
+        tone="ok" if vpn else "", detail=f"через {state.vpn_provider or 'VPN'}"
+        if vpn else "включите VPN, если обход не справляется"))
+    dests["tgws"].append(_map_dest(
+        "Telegram", owner="tgws", status_word=tg_word,
+        tone="" if tg_ok is None else ("ok" if tg_ok else "fail"),
+        detail=f"через tg-ws-proxy · порт {state.tg_port}" if tg else "локальный мост",
+        probe=k.act("tg_online")))
+    seen = {"YouTube", "Discord", "Telegram"}
+    for owner in ("zapret", "vpn"):
+        for profile_id, title, _text, badge, _needs_vpn, _default in PROFILES:
+            if not state.profile_on(profile_id) or title in seen:
+                continue
+            owner_of = "tun" if "TUN" in badge else ("vpn" if "VPN" in badge else "zapret")
+            if owner_of != owner:
+                continue
+            dests[owner].append(
+                _profile_dest(title, owner=owner, badge=_PATH_LABEL.get(owner, "")))
+
+    def dests_html(owner: str) -> str:
+        return (f'<div class="map-dests" id="dash-dests-{owner}" data-owner="{owner}">'
+                f'{"".join(dests[owner])}</div>')
+
+    branches = (
+        _map_chip("direct", "Прямой путь", active=direct_active, a=k.act("stop_all"))
+        + _map_node("direct", "arrow", "Напрямую", dot_kind="on" if direct_active else "off",
+                    active=direct_active, muted=not direct_active, body=direct_body)
+        + dests_html("direct")
+        + _map_chip("zapret", "Выключить обход" if bypass else "Включить обход",
+                    active=bypass, a=k.act("toggle_bypass"))
+        + _map_node("zapret", "zap", "Через обход DPI", dot_kind="on" if bypass else "off",
+                    active=bypass, muted=not bypass, body=zapret_body,
+                    profiles="".join(chip_rows["zapret"]))
+        + dests_html("zapret")
+        + _map_chip("vpn", "Отключить VPN" if vpn else "Подключить VPN",
+                    active=vpn, a=k.act("toggle_vpn"))
+        + _map_node("vpn", "lock", "Через VPN", dot_kind="on" if vpn else "off",
+                    active=vpn, muted=not vpn, body=vpn_body,
+                    profiles="".join(chip_rows["vpn"]))
+        + dests_html("vpn")
+        + _map_chip("tgws", "Выключить мост" if tg else "Включить мост",
+                    active=tg, a=k.act("tg_toggle"))
+        + _map_node("tgws", "send", "tg-ws-proxy", dot_kind="on" if tg else "off",
+                    active=tg, muted=not tg, body=tg_body)
+        + dests_html("tgws")
+        + '<div class="map-tun-panel">'
+        + _map_chip("tun", "TUN недоступен", active=False, disabled=True)
+        + '<span class="map-tun-panel__hint">в этой сборке TUN нет</span></div>'
+        + _map_node("tun", "route", "TUN", dot_kind="off", active=False, muted=True,
+                    body=tun_body, profiles="".join(chip_rows["tun"]))
     )
 
-    bypass_active = state.engine_running
-    direct_chip = k.chip("Прямой путь", not bypass_active and not state.vpn_running)
-    bypass_chip = k.chip("Выключить обход" if bypass_active else "Включить обход", False,
-                         a=k.act("toggle_bypass"), k="bypassChipText", box_k="bypassChip")
-    vpn_chip = k.chip("Отключить VPN" if state.vpn_running else "Подключить VPN", False,
-                      a=k.act("toggle_vpn"), k="vpnChipText", box_k="vpnChip")
-    tg_chip = k.chip("Выключить мост" if state.tg_running else "Включить мост", False,
-                     a=k.act("tg_toggle"))
-    tun_chip = k.chip("TUN недоступен", False)
+    mark = ""
+    try:
+        if preset and preset.lower() != str(state.scenario_preset(
+                str(getattr(state.config, "scenario", "auto")))).lower():
+            mark = "настройки правлены вручную"
+    except Exception:  # noqa: BLE001 - метка не должна ломать экран
+        mark = ""
+    active_scenario = next((item for item in SCENARIOS
+                            if item[0] == str(getattr(state.config, "scenario", "auto")).lower()),
+                           SCENARIOS[0])
+    hint = f"Сценарий «{active_scenario[1]}»: {active_scenario[2]}."
+    status_text = ("обход включён" if bypass else "обход выключен") + \
+                  (" · VPN подключён" if vpn else "") + (" · мост включён" if tg else "")
+    status_line = (f'<div class="map-status" id="dash-status">{k.dot("on" if bypass or vpn else "off")}'
+                   f'<span class="map-status__text" data-k="pillTitle">{k.esc(status_text)}</span>'
+                   f'<span class="map-status__time" data-k="pillSub"></span></div>')
 
-    yt_state, _yt_ok, yt_ms = _check_line(state, "YouTube")
-    dc_state, _dc_ok, dc_ms = _check_line(state, "Discord")
-    tg_state, _tg_ok, tg_ms = _check_line(state, "Telegram")
-
-    bypass_node = _node_card("Через обход DPI", "включён" if bypass_active else "выключен",
-                             f"пресет: {state.config.preset or 'не выбран'}", bypass_active, "bypassState")
-    vpn_node = _node_card("Через VPN", f"подключён · {state.vpn_provider}" if state.vpn_running else "отключён",
-                          f"SOCKS5 127.0.0.1:{state.vpn_port}", state.vpn_running, "vpnState")
-    tg_node = _node_card("tg-ws-proxy", f"порт 127.0.0.1:{state.tg_port}" if state.tg_running else "остановлен",
-                         "MTProto-мост для Telegram", state.tg_running, "tgState")
-    direct_node = _node_card("Напрямую", "без обхода", "трафик идёт как есть", False, "directState")
-    tun_node = _node_card("TUN", "не поддерживается", "нужен wintun + tun2socks", False, "tunState")
-
-    rows = (
-        _path_row(direct_chip, direct_node,
-                  _traffic_card("Остальные сайты", ["прямой путь", "без обхода и VPN"],
-                                button=False))
-        + _path_row(bypass_chip, bypass_node,
-                    _traffic_card("YouTube и Discord", [
-                        f"YouTube: {yt_state}" + (f" · {yt_ms}" if yt_ms else ""),
-                        f"Discord: {dc_state}" + (f" · {dc_ms}" if dc_ms else ""),
-                    ]))
-        + _path_row(vpn_chip, vpn_node,
-                    _traffic_card("Заблокированные сайты", [
-                        f"через {state.vpn_provider or 'VPN'}" if state.vpn_running else "VPN отключён",
-                        "игры с античитом — только TUN",
-                    ]))
-        + _path_row(tg_chip, tg_node,
-                    _traffic_card("Telegram", [
-                        f"{tg_state}" + (f" · {tg_ms}" if tg_ms else ""),
-                        "локальный MTProto-прокси",
-                    ]))
-        + _path_row(tun_chip, tun_node,
-                    _traffic_card("Игры с античитом", ["TUN пока не перенесён", "используйте INCY/Xray"], button=False))
+    return k.card(
+        k.card_head("Схема подключения", "чип на линии переключает путь"),
+        f'<div class="map-scenarios">{_scenario_chips(state)}'
+        f'<span class="map-scenarios__mark">{k.esc(mark)}</span>'
+        f'{k.button("Проверить всё", small=True, a=k.act("run_checks", False))}</div>',
+        f'<div class="scenario-hint-row"><p class="scenario-hint">{k.esc(hint)}</p>'
+        f'{k.button("Чем отличаются?", small=True, a=k.act("show_diagram_help"))}</div>',
+        _scenario_compare() if getattr(state, "_diagram_help", False) else "",
+        f'<div class="map" id="dash-map">'
+        f'<svg class="map-svg" id="dash-lines" preserveAspectRatio="none" aria-hidden="true"></svg>'
+        f'<div class="map-grid">'
+        f'{_map_node("wan", "globe", "Интернет", dot_kind=wan_dot, active=wan_dot == "on", muted=False, body=wan_body)}'
+        f'<span class="map-dests-title">Куда идёт трафик</span>'
+        f'<div class="map-branches">{branches}</div></div></div>',
+        f'<div class="map-status-row">{status_line}'
+        f'{k.button("Отключить всё", small=True, outline=True, a=k.act("stop_all"))}</div>',
+        cls="map-card",
     )
 
-    status = k.el(
-        k.t("настройки правлены вручную", 11, k.c(k.TEXT_MUTE), wrap=False)
-        + k.m(k.ghost("Проверить всё", a=k.act("run_checks", False)), left=10),
-        css_=k.st(display="flex", flex_direction="row", align_items="center"),
+
+def _health_card(state) -> str:
+    health = state.health()
+    if health.get("has_data"):
+        score = int(health.get("score") or 0)
+        label = health.get("label") or ""
+        breakdown = health.get("breakdown") or ""
+        ok = "on" if score >= 70 else ("wait" if score >= 40 else "bad")
+        title = f"{score} · {label}"
+    else:
+        ok = "off"
+        title = "нет данных"
+        breakdown = "запустите проверку — оценка появится сразу"
+    extra = ""
+    if health.get("has_data"):
+        extra = k.col(
+            6,
+            k.progress(int(health.get("score") or 0)),
+            k.kv("Цели", f"{health.get('ok', 0)} из {health.get('total', 0)}"),
+            k.kv("Скорость", f"{float(health.get('mbps') or 0):.1f} Мбит/с"),
+            k.kv("Пинг", f"{int(health.get('ping') or 0)} мс"),
+            k.kv("Стабильность", f"{round(float(health.get('stability') or 0) * 100)}%"),
+        )
+    body = k.col(
+        8,
+        k.el(k.dot(ok) + f'<span class="status__text" data-k="healthTitle">{k.esc(title)}</span>',
+             cls="status"),
+        k.muted(breakdown) if not health.get("has_data") else "",
+        extra,
+        k.muted("По дням: " + state.health_days_summary()),
+        k.muted("Считается по последним проверкам, замеру скорости и стабильности пресета."),
     )
-    content = k.col(
-        0,
-        k.card_header("Схема подключения", "чип на линии переключает путь",
-                      k.ghost("Чем отличаются?", a=k.act("show_diagram_help"))),
-        k.m(tabs, bottom=8),
-        k.m(status, bottom=10),
-        k.el(internet + k.m(k.small("Слева — интернет, справа — куда идёт трафик"), left=14),
-             css_=k.st(display="flex", flex_direction="row", align_items="center")),
-        k.m(k.el(rows, css_=k.st(display="flex", flex_direction="column")), top=8),
-        _help_block(state),
-    )
-    return k.m(k.card(content, 18), bottom=14)
+    return k.card(k.card_head("Здоровье соединения",
+                              "одна цифра: доступность, скорость, пинг и стабильность"), body)
 
 
-def _build_checks_card(state) -> str:
-    buttons = k.row(
-        0,
-        k.m(k.ghost("Только Discord", a=k.act("run_checks", True)), left=8),
-        k.button("Проверить всё", True, a=k.act("run_checks", False)),
-    )
+def _checks_card(state) -> str:
     rows = []
     for item in state.checks:
-        detail = "доступно" if item["ok"] else k.cause_text(item.get("cause"), item.get("error"))
-        if item["ok"] and item.get("error"):
-            detail = "доступно · " + item["error"]
-        if not item["ok"]:
-            error = item.get("error") or ""
-            if len(error) > 80:
-                error = error[:80] + "…"
-            detail = k.cause_text(item.get("cause"), None) if not error else (
-                k.cause_text(item.get("cause"), None) + " · " + error)
-        text = k.el(
-            k.t(item["name"], 12.5, k.c(k.TEXT), weight="semibold", wrap=False)
-            + k.t(detail, 10.5, k.c(k.TEXT_MUTE) if item["ok"] else k.c(k.RED)),
-            css_=k.st(display="flex", flex_direction="column", min_width="0"),
-        )
+        ok = bool(item.get("ok"))
+        detail = "доступно" if ok else k.cause_text(item.get("cause"), item.get("error"))
         rows.append(
-            k.el(
-                k.m(k.dot(k.c(k.GREEN) if item["ok"] else k.c(k.RED), 8), right=8)
-                + text
-                + k.t("{} мс".format(item["ms"]), 11, k.c(k.TEXT_MUTE), wrap=False),
-                css_=k.st(display="grid", grid_template_columns="auto minmax(0,1fr) auto",
-                          align_items="center", gap="0", padding="5px 0"),
-            )
-        )
-    content = k.col(
-        0,
-        k.card_header("Проверки",
-                      "YouTube, Discord, Google, голос по UDP и задержка по каждой цели", buttons),
-        k.m(k.t(state.checks_hint(), 11.5, k.c(k.TEXT_MUTE), k="resultsHint"), bottom=8),
-        k.el("".join(rows), css_=k.st(display="flex", flex_direction="column"), k="checksResults"),
+            '<div class="status" style="padding:6px 0;border-bottom:1px solid var(--border)">'
+            f'{k.dot("on" if ok else "bad")}'
+            f'<span class="status__text">{k.esc(item.get("name", ""))}</span>'
+            f'<span class="status__detail">{k.esc(detail)}</span>'
+            f'<span class="status__time">{int(item.get("ms") or 0)} мс</span></div>')
+    return k.card(
+        k.card_head("Проверки", "YouTube, Discord, Google, голос по UDP и задержка",
+                    k.actions(k.button("Только Discord", small=True, a=k.act("run_checks", True)),
+                              k.button("Проверить всё", primary=True, small=True,
+                                       a=k.act("run_checks", False)))),
+        f'<div data-k="resultsHint" class="muted">{k.esc(state.checks_hint())}</div>',
+        f'<div data-k="checksResults">{"".join(rows)}</div>')
+
+
+def _scan_card(state) -> str:
+    scan = state.scan
+    rows = []
+    for row in scan.results:
+        best = scan.best and row.preset.lower() == scan.best.lower()
+        ok_text = f"{row.ok} из {row.total}" if row.total else "—"
+        ping_text = f"{row.ping} мс" if row.ok else "—"
+        speed_text = f"{row.mbps:.1f} Мбит/с" if row.mbps else ""
+        rows.append(
+            '<div class="status" style="padding:6px 0;border-bottom:1px solid var(--border)">'
+            f'<span class="status__text">{k.esc(row.preset)}</span>'
+            f'{k.badge("лучший", "ok") if best else ""}'
+            f'<span class="status__detail">{k.esc(ok_text)}</span>'
+            f'<span class="status__detail">{k.esc(ping_text)}</span>'
+            f'<span class="status__time">{k.esc(speed_text)}</span></div>')
+    results = (f'<div data-k="scanResults">{"".join(rows)}</div>'
+               if (scan.running or scan.done) else '<div data-k="scanResults"></div>')
+    cancel = k.button("Остановить", small=True, a=k.act("cancel_scan"))
+    cancel = f'<span data-k="scanCancel" class="{"hidden" if not scan.running else ""}">{cancel}</span>'
+    body = k.col(
+        8,
+        k.field("Подбирать при включении обхода",
+                k.switch("Сначала подбор, потом включение лучшего пресета",
+                         on=bool(state.config.auto_scan), a=k.act("cfg_bool", "auto_scan"))),
+        f'<div class="muted" data-k="scanStep">{k.esc(scan.step_text())}</div>',
+        '<div class="progress"><div class="progress__bar" data-k="scanBar" '
+        f'style="width:{scan.percent()}%"></div></div>',
+        f'<div data-k="scanBest">{k.esc(scan.best_text())}</div>',
+        results,
+        k.actions(k.button("Подобрать и включить", primary=True, a=k.act("start_scan"),
+                           k="scanButtonText"), cancel),
     )
-    return k.card(content, 18)
+    return k.card(k.card_head("Подбор пресета",
+                              "включает пресеты по очереди и оставляет лучший"), body)
 
 
-def _scenario_row(state, key: str, title: str, hint: str) -> str:
-    active = state.config.scenario.lower() == key.lower()
-    return k.el(
-        k.t(title, 12.5, k.c(k.TEXT) if active else k.c(k.TEXT_DIM), weight="semibold", wrap=False)
-        + k.t(hint, 10.5, k.c(k.TEXT_MUTE)),
-        css_=k.st(padding="8px 10px", border_radius="9px", margin="1px 0",
-                  background=k.c(k.SELECTED) if active else "transparent"),
-        cls="click" if active else "click hov",
-        a=k.act("apply_scenario", key),
-    )
-
-
-def _build_scenarios(state) -> str:
-    content = k.col(
-        0,
-        k.card_header("Сценарии", "Быстрые наборы под задачу", None),
-        *[_scenario_row(state, key, title, hint) for key, title, hint in SCENARIOS],
-    )
-    return k.card(content, 18)
-
-
-def _build_tips() -> str:
-    content = k.col(
-        0,
-        k.card_header("Подсказка", None, None),
-        k.body("Если YouTube не открывается — включите обход DPI. Если не работает Discord-голос — "
-               "проверьте профиль «Голос Discord» и пресет с UDP."),
-        k.spacer(8),
-        k.body("VPN нужен для игр с античитом и стримов из OBS: античиты не уживаются с WinDivert."),
-    )
-    return k.card(content, 18)
+def _speed_card(state) -> str:
+    samples = state.speed_samples()
+    if len(samples) < 2:
+        return k.card(k.card_head("Скорость", "последние замеры сторожа скорости"),
+                      k.muted("пока нет замеров — включите обход, сторож замерит скорость сам"))
+    maximum = max([item[0] for item in samples] + [1.0])
+    points = []
+    for index, (mbps, _at) in enumerate(samples):
+        x = index / (len(samples) - 1) * 100.0
+        y = 100.0 - min(100.0, mbps * 100.0 / maximum)
+        points.append(f"{x:.2f},{y:.2f}")
+    chart = ('<svg width="100%" height="56" viewBox="0 0 100 100" preserveAspectRatio="none" '
+             'fill="none"><polyline points="{}" stroke="var(--accent)" stroke-width="2" '
+             'vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>')
+    when = samples[0][1].strftime("%H:%M") if hasattr(samples[0][1], "strftime") else samples[0][1]
+    return k.card(
+        k.card_head("Скорость", "замеры сторожа скорости"),
+        f'<div style="height:56px">{chart.format(" ".join(points))}</div>',
+        k.kv("Максимум", f"{maximum:.1f} Мбит/с"),
+        k.kv("Последний", f"{float(samples[0][0]):.1f} Мбит/с в {when}"))
 
 
 def build_dashboard(state) -> str:
     return k.col(
-        0,
-        _build_diagram(state),
-        _build_health_card(state),
-        k.m(_build_checks_card(state), bottom=14),
-        k.m(k.card(_build_scan_card(state), 18), top=14),
-        k.m(k.card(_build_speed_card(state), 18), top=14),
+        16,
+        _diagram(state),
+        _health_card(state),
+        _checks_card(state),
+        _scan_card(state),
+        _speed_card(state),
     )
+
+
+# ---------------------------------------------------------------- прочие экраны
+def build_profiles(state) -> str:
+    from .webui_profiles import build_profiles as impl
+
+    return impl(state)
+
+
+def build_vpn(state) -> str:
+    from .webui_profiles import build_vpn as impl
+
+    return impl(state)
+
+
+def build_diagnostics(state) -> str:
+    from .webui_diag import build_diagnostics as impl
+
+    return impl(state)
+
+
+def build_journal(state) -> str:
+    from .webui_diag import build_journal as impl
+
+    return impl(state)
+
+
+def build_settings(state) -> str:
+    from .webui_settings import build_settings as impl
+
+    return impl(state)
 
 
 BUILDERS = {

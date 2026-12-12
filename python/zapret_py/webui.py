@@ -2118,6 +2118,17 @@ class Api:
         threading.Thread(target=worker, daemon=True).start()
         return self._render()
 
+    def act_tg_online(self) -> dict[str, Any]:
+        """Проверить локальный порт моста Telegram и обновить экран."""
+        try:
+            from .netinfo import tcp_open
+
+            open_ = tcp_open("127.0.0.1", int(self.state.tg_port), 0.4)
+        except Exception:  # noqa: BLE001 - проверка не должна ронять окно
+            open_ = False
+        self.state.journal.info("Telegram: порт " + ("открыт" if open_ else "закрыт"))
+        return self._render()
+
     def act_tg_toggle(self) -> dict[str, Any]:
         if self.state.tg_running:
             self.state.tg.stop()
@@ -2530,45 +2541,32 @@ def _place_window(handle: int) -> None:
 
 
 def _home_snapshot(state: UiState) -> dict[str, Any]:
-    """DashboardScreen.RefreshStatus: тексты и цвета без пересборки дерева."""
+    """Точечное обновление Главной без пересборки дерева."""
     bypass = state.engine_running
     vpn = state.incy_running
     scan = state.scan
     text = {
         "bypassState": "включён" if bypass else "выключен",
-        "bypassPreset": f"Пресет: {state.config.preset}" if state.config.preset else "пресет не выбран",
+        "bypassPreset": f"пресет: {state.config.preset}" if state.config.preset else "пресет не выбран",
         "bypassChipText": "Выключить обход" if bypass else "Включить обход",
         "vpnState": "подключён" if vpn else "отключён",
         "vpnPort": f"SOCKS5 127.0.0.1:{state.incy_port}",
         "vpnChipText": "Отключить VPN" if vpn else "Подключить VPN",
         "scanStep": scan.step_text(),
-        "scanButtonText": "Подбираю…" if scan.running else "Подобрать и включить",
+        "scanButtonText": "Подбирать…" if scan.running else "Подобрать и включить",
         "resultsHint": state.checks_hint(),
+        "pillTitle": state.mode_text(),
+        "pillSub": state.pill_sub_text(),
     }
     if scan.best_text():
         text["scanBest"] = scan.best_text()
-    color = {
-        "bypassState": k.c(k.GREEN) if bypass else k.c(k.TEXT_MUTE),
-        "vpnState": k.c(k.BLUE) if vpn else k.c(k.TEXT_MUTE),
-        "bypassChipText": k.c(k.GREEN) if bypass else k.c(k.TEXT_DIM),
-        "vpnChipText": k.c(k.BLUE) if vpn else k.c(k.TEXT_DIM),
+    snap: dict[str, Any] = {
+        "text": text,
+        "bg": {"pillDot": k.c(k.AMBER) if scan.running else (
+            k.c(k.GREEN) if state.engine.running else (
+                k.c(k.BLUE) if state.incy.running else k.c(k.TEXT_MUTE)))},
+        "width": {"scanBar": f"{scan.percent()}%"},
     }
-    bg = {
-        "bypassChip": k.c(k.CHIP_ON) if bypass else k.c(k.CHIP_OFF),
-        "vpnChip": k.c(k.BLUE_BG) if vpn else k.c(k.CHIP_OFF),
-    }
-    border = {
-        "bypassChip": k.c(k.GREEN) if bypass else k.c(k.BORDER),
-        "vpnChip": k.c(k.BLUE) if vpn else k.c(k.BORDER),
-    }
-    stroke = {
-        "lineBypass": k.c(k.GREEN) if bypass else k.c(k.TEXT_MUTE),
-        "lineBypassOut": k.c(k.GREEN) if bypass else k.c(k.TEXT_MUTE),
-        "lineVpn": k.c(k.BLUE) if vpn else k.c(k.TEXT_MUTE),
-        "lineVpnOut": k.c(k.BLUE) if vpn else k.c(k.TEXT_MUTE),
-    }
-    snap: dict[str, Any] = {"text": text, "color": color, "bg": bg, "border": border,
-                            "stroke": stroke, "width": {"scanBar": f"{scan.percent()}%"}}
     if scan.running:
         snap["shown"] = ["scanCancel"]
     else:
@@ -2578,9 +2576,16 @@ def _home_snapshot(state: UiState) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- Запуск окна
 def document(html: str, theme: str) -> str:
+    # CSS образца (bypass-tray, MIT) и наши дополнения.
+    styles = [
+        _asset("css/tokens.css"),
+        _asset("css/app.css"),
+        _asset("css/map.css"),
+        _asset("app.css"),
+    ]
     template = _asset("index.html")
     return (template
-            .replace("/*CSS*/", _asset("app.css"))
+            .replace("/*CSS*/", "\n".join(styles))
             .replace("<!--APP-->", html)
             .replace("/*JS*/", _asset("app.js"))
             .replace('data-theme="dark"', f'data-theme="{theme}"'))

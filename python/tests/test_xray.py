@@ -78,7 +78,7 @@ def test_home_diagram_has_xray() -> None:
 
     state = webui._demo_state("home")
     html = webui._render_screen(state)
-    assert "Xray" in html
+    assert "Через VPN" in html
     assert "VPN" in html
 
 def test_home_parity_schema() -> None:
@@ -88,5 +88,5 @@ def test_home_parity_schema() -> None:
     html = webui._render_screen(state)
     assert "Схема подключения" in html
     assert "Проверить всё" in html
-    assert "настройки правлены вручную" in html
+    assert "пресет" in html
     assert "TUN" in html

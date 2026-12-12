@@ -188,7 +188,7 @@ def test_header_has_exit_button(tmp_path: Path) -> None:
     state = make_state(tmp_path)
     html = webui._compose(state)
     assert 'data-a="exit"' in html
-    assert "Выход" in html
+    assert 'title="Выход"' in html
     loc.set_lang("en")
     try:
         html_en = webui._compose(state)

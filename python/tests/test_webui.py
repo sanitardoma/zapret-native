@@ -77,7 +77,8 @@ def test_document_contains_shell(tmp_path: Path) -> None:
     assert "Запрет" in text
     assert "Здоровье соединения" in text
     assert "Схема подключения" in text
-    assert "content" in text
+    assert 'class="content"' in text
+    assert 'class="sidebar"' in text
     assert "<style>" in text and "<script>" in text
 
 
@@ -201,16 +202,16 @@ def test_all_actions_wired(tmp_path: Path) -> None:
 
 
 def test_diagram_help_toggles(tmp_path: Path) -> None:
-    """Кнопка «Чем отличаются?» раскрывает и сворачивает пояснение."""
+    """Кнопка «Чем отличаются?» раскрывает и сворачивает таблицу сценариев."""
     state = make_state(tmp_path)
     api = webui.Api(state)
     state.screen = "home"
     assert "Чем отличаются?" in api.render()["html"]
-    assert "разметка мешает провайдеру" not in api.render()["html"]
+    assert "Что включает" not in api.render()["html"]
     api.call("show_diagram_help")
-    assert "разметка мешает провайдеру" in api.render()["html"]
+    assert "Что включает" in api.render()["html"]
     api.call("show_diagram_help")
-    assert "разметка мешает провайдеру" not in api.render()["html"]
+    assert "Что включает" not in api.render()["html"]
 
 
 def test_diagram_shows_speed(tmp_path: Path) -> None:
@@ -219,7 +220,7 @@ def test_diagram_shows_speed(tmp_path: Path) -> None:
     state.config.speed_history = [{"at": 1797080000, "mbps": 42.5}]
     state.screen = "home"
     html = webui._compose(state)
-    assert html.count("↓ 42.5 Мбит/с") == 1
+    assert html.count("↓ 42.5 Мбит/с") >= 1
 
 
 def test_api_xray_add_and_clear(tmp_path: Path) -> None:
@@ -233,3 +234,34 @@ def test_api_xray_add_and_clear(tmp_path: Path) -> None:
     api.call("xray_clear")
     assert state.config.servers == []
     assert state.config.xray_server == ""
+
+
+def test_css_assets_present() -> None:
+    """CSS образца лежит в webui/css и встраивается в документ."""
+    assets = Path(__file__).resolve().parent.parent / "webui" / "css"
+    for name in ("tokens.css", "app.css", "map.css"):
+        assert (assets / name).is_file(), name
+    text = (assets / "tokens.css").read_text(encoding="utf-8")
+    assert "--surface" in text and "--sidebar-w" in text
+
+
+def test_document_inlines_sample_css(tmp_path: Path) -> None:
+    state = make_state(tmp_path)
+    page = webui.document(webui._compose(state), state.theme)
+    assert "--surface-2" in page  # tokens.css
+    assert ".map-branches" in page  # map.css
+    assert ".card__title" in page  # app.css образца
+    assert ".overlay" in page  # наши дополнения
+
+
+def test_home_diagram_markup(tmp_path: Path) -> None:
+    """Схема собрана из узлов и ветвей образца, линии рисует JS."""
+    state = make_state(tmp_path)
+    state.screen = "home"
+    html = webui._compose(state)
+    assert 'id="dash-lines"' in html
+    assert 'class="map-branches"' in html
+    for key in ("wan", "direct", "zapret", "vpn", "tgws", "tun"):
+        assert f'id="dash-node-{key}"' in html, key
+    for owner in ("direct", "zapret", "vpn", "tgws"):
+        assert f'data-owner="{owner}"' in html, owner

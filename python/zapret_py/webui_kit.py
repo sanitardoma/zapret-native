@@ -1,575 +1,349 @@
-"""Порт native/src/Ui.cs (и внутренних Kit-хелперов из Screens.cs) на HTML.
+"""Компоненты web-UI в стиле bypass-tray (MIT, см. webui/css/README.md).
 
-Правило паритета: сначала правим C#-версию, потом этот файл. Каждая функция
-повторяет одноимённую из C# и принимает те же параметры, поэтому перенос
-изменений — механическая работа, а не переписывание интерфейса.
-
-Размеры WPF (DIP) = CSS-пиксели: масштаб DPI компенсируется в app.js.
+CSS берётся из образца как есть (`webui/css/tokens.css`, `app.css`, `map.css`),
+поэтому здесь только элементы с нужными классами и разметкой.
+Действия остаются нашими: data-a / data-args → Api.call, data-in → set_text.
 """
 from __future__ import annotations
 
-import html as _html
 import json
-import math
-import re
+from html import escape
 
-from . import loc
-
-# --- палитра: ключи из native/src/Theme.cs ---
-BG = "bg"
-SIDEBAR = "sidebar"
-CARD = "card"
-RAISED = "raised"
-BORDER = "border"
-BORDER_STRONG = "border-strong"
-TEXT = "text"
-TEXT_DIM = "text-dim"
-TEXT_MUTE = "text-mute"
-GREEN = "green"
-GREEN_BG = "green-bg"
-BLUE = "blue"
-BLUE_BG = "blue-bg"
-RED = "red"
-RED_BG = "red-bg"
-AMBER = "amber"
-AMBER_BG = "amber-bg"
-HOVER = "hover"
-SELECTED = "selected"
-CHIP_ON = "chip-on"
-CHIP_OFF = "chip-off"
-ACCENT_FG = "accent-fg"
-TRACK = "track"
-
-
-def c(name: str) -> str:
-    """Цвет палитры: C# Brush → CSS-переменная темы."""
-    return f"var(--{name})"
+# ---------------------------------------------------------------- Иконки (24×24, stroke)
+ICON_PATHS = {
+    "alert": '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>'
+             '<line x1="12" y1="16" x2="12.01" y2="16"/>',
+    "warn": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 '
+            '1.73-3z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    "info": '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/>'
+            '<line x1="12" y1="8" x2="12.01" y2="8"/>',
+    "check": '<path d="M20 6 9 17l-5-5"/>',
+    "x": '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    "refresh": '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>',
+    "search": '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    "chevron": '<polyline points="9 18 15 12 9 6"/>',
+    "shield": '<path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V6l8-3 8 3z"/>',
+    "globe": '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/>'
+             '<path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 '
+             '15.3 15.3 0 0 1 4-10z"/>',
+    "route": '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 '
+             '0-7H15"/><circle cx="18" cy="5" r="3"/>',
+    "zap": '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    "lock": '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>'
+            '<path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    "arrow": '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+    "send": '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+    "home": '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
+            '<polyline points="9 22 9 12 15 12 15 22"/>',
+    "layers": '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/>'
+              '<polyline points="2 12 12 17 22 12"/>',
+    "activity": '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+    "list": '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/>'
+            '<line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/>'
+            '<line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
+    "settings": '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 '
+                '0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 '
+                '0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 '
+                '2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 '
+                '2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 '
+                '2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>'
+                '<circle cx="12" cy="12" r="3"/>',
+    "moon": '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
+    "sun": '<circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/>'
+           '<line x1="12" y1="20" x2="12" y2="22"/><line x1="2" y1="12" x2="4" y2="12"/>'
+           '<line x1="20" y1="12" x2="22" y2="12"/><line x1="5" y1="5" x2="6.5" y2="6.5"/>'
+           '<line x1="17.5" y1="17.5" x2="19" y2="19"/><line x1="19" y1="5" x2="17.5" y2="6.5"/>'
+           '<line x1="6.5" y1="17.5" x2="5" y2="19"/>',
+    "power": '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+}
 
 
 def esc(value) -> str:
-    return _html.escape(str(value), quote=True)
+    return escape(str(value), quote=True)
 
 
-def st(**props) -> str:
-    parts = []
-    for key, value in props.items():
-        if value is None:
-            continue
-        parts.append("{}:{}".format(key.replace("_", "-"), value))
-    return ";".join(parts)
+def tr(text) -> str:
+    """Перевод статичной подписи по словарю loc (точное совпадение)."""
+    try:
+        from . import loc
+
+        return loc.t(str(text))
+    except Exception:  # noqa: BLE001 - перевод не должен ломать рендер
+        return str(text)
 
 
-def act(name: str, *args) -> dict:
-    """Действие: имя метода Api.call и его аргументы."""
-    return {"a": name, "args": list(args)}
+def icon(name: str, cls: str = "icon") -> str:
+    body = ICON_PATHS.get(name, ICON_PATHS["info"])
+    return (f'<svg class="{cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+            f'{body}</svg>')
 
 
-def _attrs(*, a: dict | None = None, k: str | None = None, cls: str = "", extra: str = "") -> str:
+def el(inner: str = "", *, cls: str = "", tag: str = "div", a: dict | None = None,
+       k: str | None = None, title: str = "", extra: str = "", css_: str = "") -> str:
     attrs = []
     if cls:
         attrs.append(f'class="{cls}"')
+    if css_:
+        attrs.append(f'style="{css_}"')
+    if title:
+        attrs.append(f'title="{esc(title)}"')
     if a:
-        attrs.append('data-a="{}"'.format(esc(a["a"])))
-        attrs.append("data-args=\"{}\"".format(esc(json.dumps(a["args"], ensure_ascii=False))))
+        attrs.append(f'data-a="{esc(a.get("a", ""))}"')
+        attrs.append('data-args="{}"'.format(esc(json.dumps(a.get("args", []), ensure_ascii=False))))
     if k:
         attrs.append(f'data-k="{esc(k)}"')
     if extra:
         attrs.append(extra)
-    return (" " + " ".join(attrs)) if attrs else ""
+    return f'<{tag} {" ".join(attrs)}>{inner}</{tag}>'
 
 
-def el(inner: str = "", *, tag: str = "div", css_: str = "", cls: str = "",
-       a: dict | None = None, k: str | None = None, extra: str = "") -> str:
-    style = f' style="{css_}"' if css_ else ""
-    return "<{}{}{}{}{}>{}</{}>".format(tag, style, _attrs(a=a, k=k, cls=cls, extra=extra), "", "", inner, tag)
+def act(name: str, *args) -> dict:
+    return {"a": name, "args": list(args)}
 
 
-def m(element: str, top: float = 0, right: float = 0, bottom: float = 0, left: float = 0) -> str:
-    """Margin как у WPF FrameworkElement.Margin."""
-    return el(element, css_=st(margin=f"{top}px {right}px {bottom}px {left}px"))
+def st(**props) -> str:
+    """Инлайн-стиль только для раскладки (отступы/флекс), вид задаёт CSS."""
+    parts = []
+    for key, value in props.items():
+        if value is None or value == "":
+            continue
+        parts.append(f"{key.replace('_', '-')}:{value}")
+    return ";".join(parts)
 
 
-# ---------------------------------------------------------------- TextBlock
-def t(text, size=12, color=None, *, weight=None, width=None, align=None,
-      wrap=True, margin=None, k=None, cls="", line=None, family=None,
-      trim=False) -> str:
-    # Ui.T: подпись переводится по русскому ключу (native/src/Loc.cs).
-    text = loc.t(str(text))
-    css = st(
-        font_size=f"{size}px",
-        color=color or c(TEXT),
-        font_weight=("600" if weight == "semibold" else ("700" if weight == "bold" else weight)),
-        width=(f"{width}px") if isinstance(width, (int, float)) else width,
-        text_align=align,
-        white_space=("normal" if wrap else "nowrap"),
-        overflow="hidden" if trim else None,
-        text_overflow="ellipsis" if trim else None,
-        margin=margin,
-        line_height=line,
-        font_family=family,
-        flex="0 1 auto",
-    )
-    return el(esc(text), css_=css, k=k, cls=cls)
+def spacer(height: float) -> str:
+    return f'<div style="height:{height}px;flex:0 0 auto"></div>'
 
 
-def h1(text, *, k=None) -> str:
-    return t(text, 24, c(TEXT), weight="semibold", k=k)
-
-
-def h2(text, *, k=None) -> str:
-    return t(text, 15, c(TEXT), weight="semibold", k=k)
-
-
-def body(text, *, k=None) -> str:
-    return t(text, 13, c(TEXT_DIM), k=k)
-
-
-def small(text, *, k=None, cls="") -> str:
-    return t(text, 11.5, c(TEXT_MUTE), k=k, cls=cls)
-
-
-def mono(text, *, size=12, color=None, k=None, cls="sel") -> str:
-    return t(text, size, color or c(TEXT_DIM), k=k, family="Consolas, monospace", cls=cls)
-
-
-# ---------------------------------------------------------------- Иконки
-_TOKEN = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|-?\d*\.?\d+(?:[eE][-+]?\d+)?")
-
-
-def _arc_points(x1, y1, rx, ry, phi, large, sweep, x2, y2, samples=48):
-    """Точки эллиптической дуги SVG (spec F.6.5) для подсчёта границ."""
-    if rx == 0 or ry == 0 or (x1 == x2 and y1 == y2):
-        return [(x1, y1), (x2, y2)]
-    rx, ry = abs(rx), abs(ry)
-    rad = math.radians(phi % 360)
-    cos_phi, sin_phi = math.cos(rad), math.sin(rad)
-    dx, dy = (x1 - x2) / 2.0, (y1 - y2) / 2.0
-    x1p = cos_phi * dx + sin_phi * dy
-    y1p = -sin_phi * dx + cos_phi * dy
-    scale = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
-    if scale > 1:
-        rx *= math.sqrt(scale)
-        ry *= math.sqrt(scale)
-    num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p
-    den = rx * rx * y1p * y1p + ry * ry * x1p * x1p
-    factor = 0.0 if den == 0 else math.sqrt(max(0.0, num / den))
-    if large == sweep:
-        factor = -factor
-    cxp = factor * rx * y1p / ry
-    cyp = -factor * ry * x1p / rx
-    cx = cos_phi * cxp - sin_phi * cyp + (x1 + x2) / 2.0
-    cy = sin_phi * cxp + cos_phi * cyp + (y1 + y2) / 2.0
-
-    def angle(ux, uy, vx, vy):
-        dot = ux * vx + uy * vy
-        length = math.hypot(ux, uy) * math.hypot(vx, vy)
-        if length == 0:
-            return 0.0
-        value = max(-1.0, min(1.0, dot / length))
-        sign = -1.0 if (ux * vy - uy * vx) < 0 else 1.0
-        return sign * math.acos(value)
-
-    theta1 = angle(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry)
-    delta = angle((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry)
-    if not sweep and delta > 0:
-        delta -= 2 * math.pi
-    elif sweep and delta < 0:
-        delta += 2 * math.pi
-    points = []
-    for i in range(samples + 1):
-        theta = theta1 + delta * i / samples
-        px = cx + rx * math.cos(theta) * cos_phi - ry * math.sin(theta) * sin_phi
-        py = cy + rx * math.cos(theta) * sin_phi + ry * math.sin(theta) * cos_phi
-        points.append((px, py))
-    return points
-
-
-def path_bounds(data: str):
-    """Границы геометрии: WPF Stretch=Uniform масштабирует путь по его bounds."""
-    tokens = _TOKEN.findall(data)
-    points: list[tuple[float, float]] = []
-    cx = cy = 0.0
-    start = (0.0, 0.0)
-    command = ""
-    i = 0
-    n = len(tokens)
-
-    def num():
-        nonlocal i
-        value = float(tokens[i])
-        i += 1
-        return value
-
-    while i < n:
-        token = tokens[i]
-        if token.isalpha():
-            command = token
-            i += 1
-            if command in "Zz":
-                cx, cy = start
-                points.append((cx, cy))
-                continue
-        if command in "Mm":
-            x, y = num(), num()
-            if command == "m":
-                cx, cy = cx + x, cy + y
-            else:
-                cx, cy = x, y
-            start = (cx, cy)
-            points.append((cx, cy))
-            command = "l" if command == "m" else "L"
-        elif command in "Ll":
-            x, y = num(), num()
-            cx, cy = (cx + x, cy + y) if command == "l" else (x, y)
-            points.append((cx, cy))
-        elif command in "Hh":
-            x = num()
-            cx = cx + x if command == "h" else x
-            points.append((cx, cy))
-        elif command in "Vv":
-            y = num()
-            cy = cy + y if command == "v" else y
-            points.append((cx, cy))
-        elif command in "Cc":
-            x1, y1, x2, y2, x, y = (num() for _ in range(6))
-            if command == "c":
-                x1, y1, x2, y2, x, y = cx + x1, cy + y1, cx + x2, cy + y2, cx + x, cy + y
-            points.extend([(x1, y1), (x2, y2), (x, y)])
-            cx, cy = x, y
-        elif command in "SsQq":
-            if command in "Ss":
-                x2, y2, x, y = (num() for _ in range(4))
-                if command == "s":
-                    x2, y2, x, y = cx + x2, cy + y2, cx + x, cy + y
-                points.extend([(x2, y2), (x, y)])
-            else:
-                x1, y1, x, y = (num() for _ in range(4))
-                if command == "q":
-                    x1, y1, x, y = cx + x1, cy + y1, cx + x, cy + y
-                points.extend([(x1, y1), (x, y)])
-            cx, cy = x, y
-        elif command in "Tt":
-            x, y = num(), num()
-            cx, cy = (cx + x, cy + y) if command == "t" else (x, y)
-            points.append((cx, cy))
-        elif command in "Aa":
-            rx, ry, rot, large, sweep, x, y = (num() for _ in range(7))
-            if command == "a":
-                x, y = cx + x, cy + y
-            points.extend(_arc_points(cx, cy, rx, ry, rot, int(large), int(sweep), x, y))
-            cx, cy = x, y
-        else:
-            i += 1
-    if not points:
-        return (0.0, 0.0, 24.0, 24.0)
-    xs = [p[0] for p in points]
-    ys = [p[1] for p in points]
-    left, top = min(xs), min(ys)
-    width = max(max(xs) - left, 0.01)
-    height = max(max(ys) - top, 0.01)
-    return (left, top, width, height)
-
-
-def icon(data: str, size: float, stroke: str, thickness: float = 1.7, *, k=None) -> str:
-    """Ui.Icon: путь 24×24, Stretch=Uniform, толщина штриха не масштабируется."""
-    x, y, w, h = path_bounds(data)
-    key = (f' data-k="{esc(k)}"') if k else ""
-    return (
-        f'<svg{key} viewBox="{x:.3f} {y:.3f} {w:.3f} {h:.3f}" width="{size}" height="{size}" '
-        f'preserveAspectRatio="xMidYMid meet" fill="none" stroke="{stroke}" stroke-width="{thickness}" '
-        'stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 auto">'
-        f'<path d="{data}" vector-effect="non-scaling-stroke"/></svg>'
-    )
-
-
-ICON_SHIELD = "M12 2 L20 5 V11 C20 16 16.5 20.2 12 22 C7.5 20.2 4 16 4 11 V5 Z"
-ICON_HOME = "M3 11 L12 3 L21 11 V21 H14 V14 H10 V21 H3 Z"
-ICON_GRID = "M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z"
-ICON_PULSE = "M2 12 H6 L9 5 L13 19 L16 12 H22"
-ICON_LINES = "M4 6 H20 M4 12 H20 M4 18 H14"
-ICON_SLIDERS = "M4 7 H20 M4 12 H20 M4 17 H20"
-ICON_MOON = "M15 3 A9 9 0 1 0 21 15 A7 7 0 0 1 15 3 Z"
-ICON_MINUS = "M5 12 H19"
-ICON_SQUARE = "M6 6 H18 V18 H6 Z"
-ICON_RESTORE = "M8 8 H16 V16 H8 Z M4 4 H12"
-ICON_CLOSE = "M6 6 L18 18 M18 6 L6 18"
-ICON_LEFT = "M15 6 L9 12 L15 18"
-ICON_RIGHT = "M9 6 L15 12 L9 18"
-ICON_GLOBE = "M12 2 A10 10 0 1 0 12.01 2 M2 12 H22 M12 2 C16 6 16 18 12 22 M12 2 C8 6 8 18 12 22"
-
-
-# ---------------------------------------------------------------- Контейнеры
-def card(child: str, padding: float = 18, *, k=None) -> str:
-    return el(child, css_=st(
-        background=c(CARD),
-        border=f"1px solid {c(BORDER)}",
-        border_radius="14px",
-        padding=f"{padding}px",
-        flex="0 0 auto",
-    ), k=k)
-
-
-def row(gap: float, *items) -> str:
+# ---------------------------------------------------------------- раскладка
+def row(gap: float, *items: str) -> str:
     inner = "".join(item for item in items if item)
-    return el(inner, css_=st(display="flex", flex_direction="row", gap=f"{gap}px",
-                               align_items="flex-start", min_width="0", flex="0 0 auto"))
+    return f'<div style="display:flex;align-items:center;gap:{gap}px;min-width:0">{inner}</div>'
 
 
-def col(gap: float, *items) -> str:
+def col(gap: float, *items: str) -> str:
     inner = "".join(item for item in items if item)
-    return el(inner, css_=st(display="flex", flex_direction="column", gap=f"{gap}px",
-                               align_items="stretch", min_width="0", flex="0 0 auto"))
+    return f'<div style="display:flex;flex-direction:column;gap:{gap}px;min-width:0">{inner}</div>'
 
 
-def grow(child: str) -> str:
-    return el(child, css_=st(flex="1 1 auto", min_width="0", display="flex", flex_direction="column"))
+def spaced(child: str, top: float = 0, bottom: float = 0, left: float = 0, right: float = 0) -> str:
+    return f'<div style="margin:{top}px {right}px {bottom}px {left}px">{child}</div>'
 
 
-def grid(columns, *children) -> str:
-    """Grid: columns — список ширин ('star', 'auto' или число px)."""
-    template = []
-    for item in columns:
-        if item == "star":
-            template.append("minmax(0,1fr)")
-        elif item == "auto":
-            template.append("auto")
-        else:
-            template.append(f"{item}px")
-    inner = "".join(children)
-    return el(inner, css_=st(display="grid", grid_template_columns=" ".join(template),
-                               align_items="start", flex="0 0 auto"))
+# ---------------------------------------------------------------- карточки
+def card(*parts: str, cls: str = "") -> str:
+    body = "".join(part for part in parts if part)
+    return el(body, cls=("card " + cls).strip(), tag="section")
 
 
-def canvas(width: float, height: float) -> str:
-    return el("", css_=st(position="relative", width=f"{width}px", height=f"{height}px",
-                           flex="0 0 auto"))
-
-
-def place(canvas_html: str, element: str, left: float, top: float, width: float | None = None) -> str:
-    """Canvas.SetLeft/SetTop: элемент позиционируется абсолютно внутри canvas."""
-    css = st(position="absolute", left=f"{left}px", top=f"{top}px",
-             width=(f"{width}px") if width else None, margin="0")
-    marker = "</div>"
-    index = canvas_html.rfind(marker)
-    return canvas_html[:index] + el(element, css_=css) + canvas_html[index:]
-
-
-def spacer(height: float = 0, width: float = 0) -> str:
-    if height:
-        return el("", css_=st(height=f"{height}px", flex="0 0 auto"))
-    return el("", css_=st(width=f"{width}px", flex="0 0 auto"))
-
-
-def dot(color: str, size: float, *, k=None) -> str:
-    return el("", css_=st(width=f"{size}px", height=f"{size}px",
-                           border_radius="50%", background=color, flex="0 0 auto"), k=k)
-
-
-def divider() -> str:
-    return el("", css_=st(height="1px", background=c(BORDER), margin="8px 0"))
-
-
-def line_svg(width: float, height: float, coords, stroke: str, thickness: float = 1.6,
-             dashed: bool = False, *, k=None) -> str:
-    """Line из WPF: координаты в системе канвы."""
-    x1, y1, x2, y2 = coords
-    dash = ' stroke-dasharray="4 4"' if dashed else ""
-    return (
-        '<svg data-k="{}" width="{}" height="{}" viewBox="0 0 {} {}" fill="none" '
-        'stroke="{}" stroke-width="{}" stroke-linecap="round"{}>'
-        '<line x1="{}" y1="{}" x2="{}" y2="{}" vector-effect="non-scaling-stroke"/></svg>'
-    ).format(esc(k or ""), width, height, width, height, stroke, thickness, dash, x1, y1, x2, y2)
-
-
-# ---------------------------------------------------------------- Элементы управления
-def chip(text: str, active: bool, *, a: dict | None = None, k: str | None = None,
-         box_k: str | None = None, tooltip: str | None = None) -> str:
-    css = st(
-        background=c(CHIP_ON) if active else c(CHIP_OFF),
-        border="1px solid %s" % (c(GREEN) if active else c(BORDER)),
-        border_radius="999px",
-        padding="7px 13px",
-        flex="0 0 auto",
-    )
-    return el(t(text, 12.5, c(GREEN) if active else c(TEXT_DIM), weight="semibold", wrap=False, k=k),
-              css_=css, cls=("click hov" if not active else "click"), a=a, k=box_k,
-              extra=(f'title="{esc(tooltip)}"') if tooltip else "")
-
-
-def button(text: str, primary: bool, *, a: dict | None = None, k: str | None = None,
-           box_k: str | None = None) -> str:
-    css = st(
-        background=c(GREEN) if primary else c(RAISED),
-        border="1px solid %s" % (c(GREEN) if primary else c(BORDER)),
-        border_radius="10px",
-        padding="9px 15px",
-        flex="0 0 auto",
-    )
-    label = t(text, 13, c(ACCENT_FG) if primary else c(TEXT), weight="semibold", wrap=False, k=k)
-    return el(label, css_=css, cls=("click" if primary else "click hov"), a=a, k=box_k)
-
-
-def ghost(text: str, *, a: dict | None = None, k: str | None = None) -> str:
-    css = st(
-        background="transparent",
-        border=f"1px solid {c(BORDER)}",
-        border_radius="10px",
-        padding="7px 12px",
-        flex="0 0 auto",
-    )
-    return el(t(text, 12.5, c(TEXT_DIM), weight="semibold", wrap=False, k=k), css_=css, cls="click hov", a=a)
-
-
-def link(text: str, *, a: dict | None = None) -> str:
-    return el(t(text, 12.5, c(BLUE), wrap=False), css_=st(flex="0 0 auto"), cls="click", a=a)
-
-
-def icon_button(data: str, tooltip: str, *, a: dict | None = None, k: str | None = None,
-                size: float = 16, box: float = 32) -> str:
-    css = st(width=f"{box}px", height=f"{box}px", border_radius="8px",
-             background="transparent", display="flex", align_items="center",
-             justify_content="center", flex="0 0 auto")
-    return el(icon(data, size, c(TEXT_DIM), k=k), css_=css, cls="click hov", a=a,
-              extra=f'title="{esc(tooltip)}"')
-
-
-def switch(on: bool, *, a: dict | None = None, k: str | None = None) -> str:
-    """Ui.Switch: дорожка 42×24, бегунок 18 с отступом 3 и сдвигом 18."""
-    track = el("", css_=st(width="18px", height="18px", border_radius="50%", background="#FFFFFF",
-                           position="absolute", left="3px", top="3px",
-                           transform="translateX(18px)" if on else "none",
-                           transition="transform .12s ease"))
-    return el(track, css_=st(
-        width="42px", height="24px", border_radius="12px", position="relative",
-        background=c(GREEN) if on else c(TRACK), flex="0 0 auto",
-    ), cls="click", a=a, k=k)
-
-
-def badge(text: str, fg: str, bg: str) -> str:
-    return el(t(text, 10.5, fg, weight="semibold", wrap=False),
-              css_=st(background=bg, border_radius="999px", padding="3px 9px", flex="0 0 auto"))
-
-
-def text_input(value: str, *, name: str | None = None, multiline: bool = False,
-               password: bool = False, width: float | None = None, k: str | None = None,
-               placeholder: str | None = None) -> str:
-    """Ui.Input: TextBox с сохранением по паузе в наборе (350 мс, как в C#)."""
-    css = st(
-        font_size="13px",
-        color=c(TEXT),
-        background=c(RAISED),
-        border=f"1px solid {c(BORDER)}",
-        border_radius="4px",
-        padding="8px 10px",
-        width=(f"{width}px") if width else "100%",
-        min_height=("96px" if multiline else None),
-        resize="vertical" if multiline else None,
-        flex="0 0 auto",
-        font_family="Consolas, monospace" if password else None,
-    )
-    attrs = []
-    if name:
-        attrs.append(f'data-in="{esc(name)}"')
-    if k:
-        attrs.append(f'data-k="{esc(k)}"')
-    if placeholder:
-        attrs.append(f'placeholder="{esc(placeholder)}"')
-    attr_text = (" " + " ".join(attrs)) if attrs else ""
-    if multiline:
-        return '<textarea style="{}"{}>{}</textarea>'.format(css, attr_text, esc(value or ""))
-    return '<input type="text" style="{}" value="{}"{}>'.format(css, esc(value or ""), attr_text)
-
-
-def picker(options: list[str], index: int, *, a: dict | None = None, k: str | None = None,
-           width: float = 190) -> str:
-    """Ui.Picker: ◀ значение ▶ в рамке."""
-    current = index if 0 <= index < len(options) else 0
-    label = t(options[current] if options else "—", 12.5, c(TEXT), align="center", wrap=False, k=k)
-    label = el(label, css_=st(min_width=f"{width}px", flex="1 1 auto", padding="4px 0"))
-    prev_button = icon_button(ICON_LEFT, "Предыдущий", a=act(a["a"], *a["args"], -1) if a else None, size=16, box=28)
-    next_button = icon_button(ICON_RIGHT, "Следующий", a=act(a["a"], *a["args"], 1) if a else None, size=16, box=28)
-    inner = el(prev_button + label + next_button,
-               css_=st(display="flex", flex_direction="row", align_items="center", gap="2px"))
-    return el(inner, css_=st(background=c(RAISED), border=f"1px solid {c(BORDER)}",
-                              border_radius="10px", padding="2px 4px", flex="0 0 auto"))
-
-
-def segment(options: list[str], index: int, *, a: dict | None = None) -> str:
-    """Ui.Segment: группа вкладок в общей рамке."""
-    chips = []
-    for i, option in enumerate(options):
-        selected = i == index
-        label = t(option, 12.5, c(TEXT) if selected else c(TEXT_DIM), wrap=False)
-        inner = el(label, css_=st(padding="4px 10px", flex="0 0 auto"))
-        item_css = st(
-            background=c(CARD) if selected else "transparent",
-            border_radius="8px",
-            padding="2px 4px",
-            flex="0 0 auto",
-            margin_left=("4px" if i else None),
-        )
-        chips.append(el(inner, css_=item_css, cls="click",
-                        a=act(a["a"], *a["args"], i) if a else None))
-    inner = el("".join(chips), css_=st(display="flex", flex_direction="row", align_items="center"))
-    return el(inner, css_=st(background=c(RAISED), border=f"1px solid {c(BORDER)}",
-                              border_radius="11px", padding="4px",
-                              display="inline-flex", align_self="flex-start", flex="0 0 auto"))
-
-
-def progress(value: float, *, k: str | None = None) -> str:
-    """ProgressBar: дорожка 6px с зелёной заливкой."""
-    fill = el("", css_=st(height="100%", background=c(GREEN), border_radius="3px",
-                          width=f"{max(0.0, min(100.0, value))}%"))
-    return el(fill, css_=st(height="6px", background=c(RAISED), border_radius="3px",
-                            overflow="hidden", flex="0 0 auto"), k=k)
-
-
-# ---------------------------------------------------------------- Составные строки
-def row_item(title: str, subtitle: str | None, right: str | None, *, k: str | None = None) -> str:
-    """Ui.RowItem: слева заголовок и подсказка, справа элемент управления."""
-    text_parts = [t(title, 13, c(TEXT), weight="semibold")]
-    if subtitle:
-        text_parts.append(m(t(subtitle, 11.5, c(TEXT_MUTE), wrap=True), top=2))
-    left = el("".join(text_parts), css_=st(display="flex", flex_direction="column", flex="1 1 auto",
-                                            min_width="0"))
-    inner = left + (el(right, css_=st(flex="0 0 auto", display="flex", align_items="center"))
-                    if right else "")
-    return el(inner, css_=st(display="flex", flex_direction="row", align_items="center",
-                              gap="12px", padding="6px 0"), k=k)
-
-
-def section_header(title: str, hint: str | None) -> str:
-    parts = [t(title, 13, c(TEXT), weight="semibold")]
+def card_head(title: str, hint: str = "", right: str = "") -> str:
+    parts = [f'<h2 class="card__title">{esc(tr(title))}</h2>']
     if hint:
-        parts.append(m(t(hint, 11.5, c(TEXT_MUTE), margin="3px 0 0"), top=3))
-    return el("".join(parts), css_=st(display="flex", flex_direction="column", margin="4px 0 6px"))
+        parts.append(f'<span class="card__hint">{esc(tr(hint))}</span>')
+    if right:
+        parts.append(f'<div style="margin-left:auto;display:flex;gap:8px;align-items:center">'
+                     f'{right}</div>')
+    return el("".join(parts), cls="card__head")
 
 
-def card_header(title: str, hint: str | None, right: str | None) -> str:
-    """Kit.CardHeader: заголовок карточки с подсказкой и опциональным элементом справа."""
-    parts = [t(title, 15, c(TEXT), weight="semibold")]
+def page_title(text: str) -> str:
+    return f'<h1 class="page-title">{esc(tr(text))}</h1>'
+
+
+def muted(text: str, tag: str = "div") -> str:
+    return f'<{tag} class="muted">{esc(text)}</{tag}>'
+
+
+# ---------------------------------------------------------------- контролы
+def button(label: str, *, primary: bool = False, danger: bool = False, outline: bool = False,
+           small: bool = False, disabled: bool = False, icon_name: str = "",
+           a: dict | None = None, k: str | None = None, title: str = "") -> str:
+    cls = "button"
+    if primary:
+        cls += " button--primary"
+    if danger:
+        cls += " button--danger"
+    if outline:
+        cls += " button--outline"
+    if small:
+        cls += " button--small"
+    inner = (icon(icon_name, "icon icon--sm") if icon_name else "") + esc(tr(label))
+    return el(inner, cls=cls, tag="button", a=a, k=k, title=title,
+              extra=' type="button"' + (" disabled" if disabled else ""))
+
+
+def icon_button(icon_name: str, *, a: dict | None = None, title: str = "", k: str | None = None,
+                cls: str = "icon-button") -> str:
+    return el(icon(icon_name, "icon-button__icon"), cls=cls, tag="button", a=a, title=title, k=k)
+
+
+def chip(label: str, *, active: bool = False, count: int | None = None,
+         a: dict | None = None) -> str:
+    inner = esc(tr(label))
+    if count is not None:
+        inner += f'<span class="chip__count">{int(count)}</span>'
+    return el(inner, cls="chip" + (" is-active" if active else ""), tag="button", a=a)
+
+
+def chips(*items: str) -> str:
+    return el("".join(item for item in items if item), cls="chips")
+
+
+def search(k: str, placeholder: str, value: str = "", extra: str = "") -> str:
+    return (f'<input class="search" type="search" data-in="{esc(k)}" '
+            f'placeholder="{esc(placeholder)}" value="{esc(value)}" {extra}>')
+
+
+def badge(text: str, kind: str = "") -> str:
+    cls = "badge" + (f" badge--{kind}" if kind else "")
+    return f'<span class="{cls}">{esc(tr(text))}</span>'
+
+
+def dot(kind: str = "off") -> str:
+    return f'<span class="dot dot--{kind}"></span>'
+
+
+def kv(label: str, value: str, kind: str = "") -> str:
+    cls = "kv" + (f" kv--{kind}" if kind else "")
+    return f'<div class="{cls}"><span>{esc(tr(label))}</span><span>{esc(tr(value))}</span></div>'
+
+
+def progress(percent: float) -> str:
+    width = max(0.0, min(100.0, float(percent or 0)))
+    return f'<div class="progress"><div class="progress__bar" style="width:{width:.0f}%"></div></div>'
+
+
+def status(text: str, detail: str = "", time_: str = "") -> str:
+    parts = [f'<span class="status__text">{esc(tr(text))}</span>']
+    if detail:
+        parts.append(f'<span class="status__detail">{esc(detail)}</span>')
+    if time_:
+        parts.append(f'<span class="status__time">{esc(time_)}</span>')
+    return el("".join(parts), cls="status")
+
+
+def toolbar(*parts: str) -> str:
+    return el("".join(part for part in parts if part), cls="toolbar")
+
+
+def toolbar_spacer() -> str:
+    return '<span class="toolbar__spacer"></span>'
+
+
+def actions(*parts: str) -> str:
+    return el("".join(part for part in parts if part), cls="actions")
+
+
+def panel_intro(text: str = "", *extra: str) -> str:
+    body = f'<p class="panel-intro__text">{esc(text)}</p>' if text else ""
+    body += "".join(part for part in extra if part)
+    return el(body, cls="panel-intro")
+
+
+def legend(items: list[tuple[str, str]]) -> str:
+    body = "".join(
+        f'<span class="legend__item">{icon(name)}<span>{esc(label)}</span></span>'
+        for name, label in items
+    )
+    return el(body, cls="legend")
+
+
+def tile(name: str, detail: str = "", note: str = "", note_kind: str = "",
+         a: dict | None = None, badges: str = "", k: str | None = None) -> str:
+    head = f'<span class="tile__name">{esc(tr(name))}</span>{badges}'
+    body = [el(head, cls="tile__head")]
+    if detail:
+        body.append(f'<div class="tile__detail">{esc(detail)}</div>')
+    if note:
+        cls = "tile__note" + (f" tile__note--{note_kind}" if note_kind else "")
+        body.append(f'<div class="{cls}">{esc(note)}</div>')
+    cls = "tile" + (" tile--action" if a else "")
+    return el("".join(body), cls=cls, a=a, tag="button" if a else "div", k=k)
+
+
+# ---------------------------------------------------------------- формы
+def field(label: str, control: str, hint: str = "", k: str | None = None) -> str:
+    body = f'<span class="field__label">{esc(tr(label))}</span>' if label else ""
+    body += el(control, cls="field__row")
     if hint:
-        parts.append(m(t(hint, 11.5, c(TEXT_MUTE), margin="3px 0 0"), top=3))
-    left = el("".join(parts), css_=st(display="flex", flex_direction="column", flex="1 1 auto", min_width="0"))
-    inner = left + (el(right, css_=st(flex="0 0 auto", display="flex", align_items="center")) if right else "")
-    return el(inner, css_=st(display="flex", flex_direction="row", align_items="center",
-                              gap="12px", margin="0 0 14px"))
+        body += f'<span class="field__hint">{esc(hint)}</span>'
+    return el(body, cls="field", k=k)
 
 
-def status_line(label: str, value: str, color: str) -> str:
-    """Kit.StatusLine: точка, подпись, значение."""
-    inner = dot(color, 7) + m(t(label, 12, c(TEXT_DIM), wrap=False), left=7, right=6) + \
-        t(value, 12, color, weight="semibold", wrap=False)
-    return el(el(inner, css_=st(display="flex", flex_direction="row", align_items="center")),
-              css_=st(margin="3px 0"))
+def switch(label: str, *, on: bool, a: dict, k: str | None = None) -> str:
+    checked = " checked" if on else ""
+    args = esc(json.dumps(a["args"], ensure_ascii=False))
+    key_attr = f' data-k="{esc(k)}"' if k else ""
+    return (f'<label class="switch"{key_attr}>'
+            f'<input type="checkbox"{checked} data-a="{esc(a["a"])}" data-args="{args}">'
+            f'<span>{esc(tr(label))}</span></label>')
 
+
+def select(options: list[tuple[str, str]], *, value: str, a: dict, k: str | None = None,
+           disabled: bool = False, label: str = "") -> str:
+    chosen = "".join(
+        f'<option value="{esc(key)}"{" selected" if key == value else ""}>{esc(tr(text))}</option>'
+        for key, text in options
+    )
+    extra = ' disabled' if disabled else ""
+    aria = f' aria-label="{esc(label)}"' if label else ""
+    key_attr = f' data-k="{esc(k)}"' if k else ""
+    return (f'<select class="search" data-a="{esc(a["a"])}" '
+            f'data-args="{esc(json.dumps(a["args"], ensure_ascii=False))}"{key_attr}{aria}{extra}>'
+            f'{chosen}</select>')
+
+
+def text_input(k: str, value: str, placeholder: str = "", extra: str = "", cls: str = "search") -> str:
+    return (f'<input class="{cls}" type="text" data-in="{esc(k)}" value="{esc(value)}" '
+            f'placeholder="{esc(placeholder)}" {extra}>')
+
+
+def radio_group(name: str, items: list[tuple[str, str, bool]], a_name: str) -> str:
+    body = []
+    for value, label, active in items:
+        checked = " checked" if active else ""
+        body.append(
+            f'<label class="switch"><input type="radio" name="{esc(name)}"{checked} '
+            f'data-a="{esc(a_name)}" data-args="{esc(json.dumps([value], ensure_ascii=False))}">'
+            f'<span>{esc(tr(label))}</span></label>')
+    return el("".join(body), cls="field__row")
+
+
+def accordion(title: str, body: str, *, open: bool = False, k_section: str = "") -> str:
+    opened = " open" if open else ""
+    marker = f' data-settings-section="{esc(k_section)}"' if k_section else ""
+    return (f'<details class="accordion"{opened}{marker}>'
+            f'<summary class="accordion__head">{esc(tr(title))}'
+            f'{icon("chevron", "accordion__chevron")}</summary>'
+            f'<div class="accordion__body">{body}</div></details>')
+
+# ---------------------------------------------------------------- цвета для снимков
+# Совместимость: webui.py собирает точечные снимки статусов по этим строкам.
+TEXT = "var(--text)"
+TEXT_DIM = "var(--text-2)"
+TEXT_MUTE = "var(--text-muted)"
+GREEN = "var(--success)"
+RED = "var(--error)"
+BLUE = "var(--accent)"
+AMBER = "var(--warn)"
+CARD = "var(--surface)"
+RAISED = "var(--surface-2)"
+BORDER = "var(--border)"
+BORDER_STRONG = "var(--border-strong)"
+SELECTED = "var(--surface-3)"
+SIDEBAR = "var(--surface)"
+BG = "var(--bg)"
+CHIP_ON = "var(--surface-3)"
+CHIP_OFF = "var(--surface-2)"
+BLUE_BG = "var(--success-tint)"
+GREEN_BG = "var(--success-tint)"
+ACCENT_FG = "var(--accent-contrast)"
+TRACK = "var(--surface-3)"
+
+
+def c(value: str) -> str:
+    return value
 
 def cause_text(cause: str | None, error: str | None) -> str:
-    if cause:
-        return cause
-    return error or "сеть"
-
-
-def scroll(content: str, *, k: str | None = None) -> str:
-    """Ui.Scroll: вертикальная прокрутка контента экрана."""
-    return el(content, cls="content", k=k or "content")
+    return cause or error or "сеть"

@@ -1,4 +1,10 @@
-"""Экраны «Профили» и «VPN»: порт ProfilesScreen и VpnScreen из Screens.cs."""
+"""Экраны «Профили» и «VPN»: разметка в стиле bypass-tray.
+
+Образец разметки — `work/spec/profiles-vpn.md` (profiles.js/vpn.js). Данные и
+действия прежние: каталог `PROFILES`, переключатель `cfg_profile`, INCY/Xray и
+мост Telegram. Вид задают только классы из `webui/css/app.css`; инлайн-стили
+здесь не используются.
+"""
 from __future__ import annotations
 
 from . import webui_kit as k
@@ -26,165 +32,346 @@ PROFILES = [
     ("obs", "OBS", "Стрим на Twitch/YouTube: нужен стабильный аплоад.", "нужен VPN", True, False),
 ]
 
+# Путь профиля: значок, подпись бейджа и что перезапускается (как PATH_ICONS/
+# PATH_LABELS в образце). У каталога нет поля `path`, поэтому путь выводится из
+# бейджа профиля.
+PATH_ICONS = {"direct": "arrow", "zapret": "zap", "proxy": "lock", "tun": "route"}
+PATH_LABELS = {
+    "direct": "напрямую",
+    "zapret": "через обход DPI",
+    "proxy": "через VPN",
+    "tun": "нужен TUN",
+}
+PATH_RESTART = {"direct": "", "zapret": "zapret", "proxy": "xray", "tun": "tun"}
 
-def _profile_card(state, profile_id: str, title: str, text: str, badge: str,
-                  needs_vpn: bool, default: bool) -> str:
+_BADGE_PATH = {
+    "обход DPI": "zapret",
+    "UDP": "zapret",
+    "прокси": "proxy",
+    "нужен VPN": "proxy",
+    "нужен TUN": "tun",
+}
+
+# Вид сервиса для строки меты «PC · вид» и групп чипов: полей category/kind в
+# каталоге нет, поэтому вид выводится из id (как KIND_LABELS у своих профилей).
+_KIND_BY_ID = {
+    "youtube": "видео", "youtube-live": "видео", "twitch": "стрим", "obs": "стрим",
+    "discord": "голос", "discord-voice": "голос", "telegram": "сервис", "google": "сервис",
+    "steam": "лаунчер", "steam-download": "лаунчер", "epic": "лаунчер",
+    "battlenet": "лаунчер", "cs2": "игра", "dota2": "игра", "valorant": "игра",
+    "apex": "игра", "warframe": "игра", "minecraft": "игра", "roblox": "игра",
+}
+
+_WHY = {
+    "direct": "Профиль ничего не меняет: сервис доступен напрямую, без обхода и без VPN.",
+    "zapret": "Сервис открывается через обход DPI: правила задаёт текущий пресет zapret, "
+              "VPN не нужен.",
+    "proxy": "Трафик сервиса идёт через локальный прокси: без запущенного сервера профиль "
+             "не заработает.",
+    "tun": "Сервису нужен полный туннель: TUN заворачивает трафик целиком и на время игры "
+           "выключает обход DPI.",
+}
+_EXPLAIN = {
+    "direct": "маршрут не меняется — профиль только отмечает сервис",
+    "zapret": "домены сервиса остаются прямыми — блокировки снимает стратегия zapret",
+    "proxy": "соединения сервиса уходят через локальный прокси, а не напрямую",
+    "tun": "весь трафик заворачивается в туннель, обход DPI на это время выключен",
+}
+_DOMAIN_NOTE = {
+    "direct": "домены не меняются — профиль работает стратегией обхода.",
+    "zapret": "домены не меняются — профиль работает стратегией обхода.",
+    "proxy": "домены не меняются — профиль только направляет трафик сервиса в прокси.",
+    "tun": "домены не меняются — профиль переключает маршрут на полный туннель.",
+}
+_VPN_NOTE = "VPN нужен только на время сессии — держать его постоянно не обязательно."
+
+
+# ---------------------------------------------------------------- профили
+def _path(badge: str) -> str:
+    """Путь профиля по его бейджу (см. _BADGE_PATH)."""
+    return _BADGE_PATH.get(badge, "direct")
+
+
+def _kind(profile_id: str) -> str:
+    """Вид сервиса для меты карточки и групп фильтров."""
+    return _KIND_BY_ID.get(profile_id, "сервис")
+
+
+def _in_filter(profile, key: str) -> bool:
+    profile_id, _title, _text, badge, needs_vpn, _default = profile
+    if key == "all":
+        return True
+    if key == "video":
+        return _kind(profile_id) == "видео"
+    if key == "voice":
+        return _kind(profile_id) == "голос"
+    if key == "games":
+        return _kind(profile_id) == "игра"
+    if key == "vpn":
+        return bool(needs_vpn) or badge in ("нужен VPN", "прокси")
+    return False
+
+
+def _filter_chip(key: str, label: str, count: int, active: bool = False) -> str:
+    inner = f'{k.esc(label)}<span class="chip__count">{int(count)}</span>'
+    extra = ('type="button" data-filter="{}" aria-pressed="{}"'
+             .format(k.esc(key), "true" if active else "false"))
+    return k.el(inner, cls="chip" + (" is-active" if active else ""), tag="button", extra=extra)
+
+
+def _legend_item(icon_name: str, label: str) -> str:
+    return (f'<span class="legend__item">{k.icon(icon_name, "icon icon--sm")}'
+            f'<span>{k.esc(label)}</span></span>')
+
+
+def _profile_card(state, profile) -> str:
+    profile_id, title, text, badge, needs_vpn, _default = profile
+    path = _path(badge)
     on = state.profile_on(profile_id)
-    title_row = [k.t(title, 13.5, k.c(k.TEXT), weight="semibold", wrap=False)]
-    if badge:
-        title_row.append(k.m(
-            k.badge(badge, k.c(k.AMBER) if needs_vpn else k.c(k.TEXT_DIM),
-                    k.c(k.AMBER_BG) if needs_vpn else k.c(k.RAISED)),
-            left=8,
-        ))
-    top = k.el(
-        k.el(
-            k.el("".join(title_row), css_=k.st(display="flex", flex_direction="row", align_items="center"))
-            + k.m(k.t(text, 11.5, k.c(k.TEXT_MUTE)), top=4),
-            css_=k.st(display="flex", flex_direction="column", flex="1 1 auto", min_width="0"),
-        )
-        + k.el(k.switch(on, a=k.act("cfg_profile", profile_id)),
-               css_=k.st(flex="0 0 auto", padding_top="2px")),
-        css_=k.st(display="flex", flex_direction="row", align_items="flex-start", gap="12px"),
-    )
-    return k.card(top, 14)
+
+    badges = k.badge(PATH_LABELS.get(path, path or "путь не указан"))
+    if needs_vpn:
+        badges += k.badge("нужен VPN", "warn")
+    head = k.el(
+        k.el(k.icon(PATH_ICONS.get(path, "info")), cls="profile-card__icon", tag="span")
+        + k.el(
+            f'<h3 class="profile-card__title">{k.esc(title)}</h3>'
+            f'<div class="profile-card__meta">PC · {k.esc(_kind(profile_id))}</div>',
+            cls="profile-card__titles")
+        + badges,
+        cls="profile-card__head")
+
+    status = k.el(
+        k.dot("on" if on else "off")
+        + f'<span>{"включён" if on else "выключен"}</span>',
+        cls="profile-card__status")
+
+    note = f'<p class="profile-card__note">{k.esc(text)}</p>'
+
+    about = k.el(
+        '<h4 class="profile-section__title">Что будет, если включить</h4>'
+        f'<p class="profile-section__why">{k.esc(_WHY.get(path, _WHY["direct"]))}</p>'
+        '<ul class="profile-list"><li class="profile-list__item">'
+        f'{k.icon("check", "icon icon--sm")}'
+        f'<span>{k.esc(_EXPLAIN.get(path, _EXPLAIN["direct"]))}</span></li></ul>'
+        + (f'<p class="profile-section__why">{k.esc(_VPN_NOTE)}</p>' if needs_vpn else ""),
+        cls="profile-section profile-section--about", tag="section")
+
+    restart = PATH_RESTART.get(path, "") or "ничего перезапускать не нужно"
+    details = k.el(
+        '<summary class="profile-details__summary">Что именно изменится</summary>'
+        f'<p class="inline-note">{k.esc(_DOMAIN_NOTE.get(path, _DOMAIN_NOTE["direct"]))}</p>'
+        f'<div class="route-detail">перезапустится: {k.esc(restart)}</div>',
+        cls="profile-details", tag="details")
+
+    actions = k.el(
+        k.button("Выключить" if on else "Включить", outline=on, primary=not on,
+                 a=k.act("cfg_profile", profile_id)),
+        cls="profile-card__actions")
+
+    return k.el(head + status + note + about + details + actions,
+                cls="profile-card", tag="article",
+                extra=f'data-card="{k.esc(profile_id)}"')
 
 
 def build_profiles(state) -> str:
-    header = k.card(
-        k.h2("Профили сервисов")
-        + k.spacer(6)
-        + k.body("Профиль отмечает сервис и подсказывает режим: обход DPI, UDP или VPN. Сами правила "
-                 "обхода задаёт пресет, поэтому переключение профиля не перезапускает zapret."),
-        18,
+    """Экран «Профили»: toolbar, чипы, пояснение, сетка карточек."""
+    total = len(PROFILES)
+    enabled = sum(1 for item in PROFILES if state.profile_on(item[0]))
+
+    top = k.toolbar(
+        f'<span class="inline-note" id="profiles-count">включено {enabled} из {total}</span>',
+        k.toolbar_spacer(),
+        # «Сделать свой профиль» не рисуем: действия создания профиля нет.
+        k.button("Сохранить профили", primary=True, a=k.act("save_profiles")),
+        k.button("Включить рекомендуемые", a=k.act("recommend_profiles")),
     )
-    left_cards, right_cards = [], []
-    for index, profile in enumerate(PROFILES):
-        profile_id, title, text, badge, needs_vpn, default = profile
-        card = _profile_card(state, profile_id, title, text, badge, needs_vpn, default)
-        if index % 2 == 0:
-            left_cards.append(k.m(card, right=14, bottom=10))
-        else:
-            right_cards.append(k.m(card, bottom=10))
-    grid = k.el(
-        k.el("".join(left_cards), css_=k.st(display="flex", flex_direction="column", min_width="0"))
-        + k.el("".join(right_cards), css_=k.st(display="flex", flex_direction="column",
-                                               min_width="0", margin="0 0 0 14px")),
-        css_=k.st(display="grid", grid_template_columns="minmax(0,1fr) minmax(0,1fr)",
-                  align_items="start"),
-    )
-    footer = k.row(
-        10,
-        k.button("Сохранить профили", True, a=k.act("save_profiles")),
-        k.ghost("Включить рекомендуемые", a=k.act("recommend_profiles")),
-    )
-    return k.col(0, k.m(header, bottom=14), grid, k.spacer(6), footer)
+
+    chips = k.el(
+        _filter_chip("all", "Все", total, True)
+        + _filter_chip("video", "Видео", sum(1 for item in PROFILES if _in_filter(item, "video")))
+        + _filter_chip("voice", "Голос", sum(1 for item in PROFILES if _in_filter(item, "voice")))
+        + _filter_chip("games", "Игры", sum(1 for item in PROFILES if _in_filter(item, "games")))
+        + _filter_chip("vpn", "Нужен VPN", sum(1 for item in PROFILES if _in_filter(item, "vpn"))),
+        cls="chips", extra='role="group" aria-label="Группа профилей"')
+    # «Обновить» не рисуем: перечитывать каталог нечем (профили статические).
+    filters = k.toolbar(chips, k.toolbar_spacer())
+
+    legend = k.el(
+        _legend_item("arrow", "напрямую")
+        + _legend_item("zap", "через обход DPI")
+        + _legend_item("lock", "через VPN")
+        + _legend_item("route", "нужен TUN"),
+        cls="legend", extra='aria-label="Обозначения путей"')
+    intro = k.panel_intro(
+        "Профиль — готовый набор правил для одного сервиса: как пускать его трафик "
+        "и что включить.",
+        legend)
+
+    grid = k.el("".join(_profile_card(state, item) for item in PROFILES), cls="grid-cards")
+    listing = k.el(grid, tag="section",
+                   extra='id="profiles-list" aria-label="Профили сервисов"')
+
+    return top + filters + intro + listing
+
+
+# ---------------------------------------------------------------- VPN
+def _connect_card(state) -> str:
+    """Карточка статуса INCY: точка, состояние, порт и кнопки."""
+    vpn = state.incy_running
+    status = k.el(
+        k.dot("on" if vpn else "off")
+        + f'<span class="status__text" data-k="vpnPageState">'
+          f'{"подключён" if vpn else "отключён"}</span>'
+        + f'<span class="status__detail" data-k="vpnPagePort">'
+          f'SOCKS5 127.0.0.1:{state.incy_port}</span>',
+        cls="status")
+
+    hero = k.el(
+        f'<span data-k="vpnPageConnectText">{"Отключить" if vpn else "Подключить"}</span>',
+        cls="button button--hero " + ("button--outline" if vpn else "button--primary"),
+        tag="button", a=k.act("toggle_vpn"), k="vpnPageConnect", extra='type="button"')
+    actions = k.el(
+        hero
+        + k.button("Открыть INCY", outline=True, a=k.act("open_incy"))
+        + k.button("Скопировать адрес прокси", outline=True, a=k.act("copy_proxy")),
+        cls="vpn-actions")
+
+    # aria-label повторяет прежний заголовок карточки: заголовок в образце не рисуется.
+    return k.el(status + actions, cls="card", tag="section",
+                extra='id="vpn-status" aria-label="Локальный клиент INCY"')
+
+
+def _xray_servers(state, names: list[str]) -> str:
+    if not names:
+        return k.el(
+            k.icon("globe")
+            + '<span class="empty__title">Пока нет серверов — вставьте ссылку выше</span>',
+            cls="empty")
+    active = str(getattr(state.config, "xray_server", "") or "")
+    rows = []
+    for name in names:
+        on = name == active
+        rows.append(k.el(
+            k.dot("on" if on else "off")
+            + k.el(
+                f'<span class="vpn-row__name">{k.esc(name)}</span>'
+                f'<span class="inline-note">{"выбран" if on else "в списке"}</span>',
+                cls="vpn-row__meta"),
+            cls="vpn-row"))
+    return k.el("".join(rows), extra='id="vpn-list"')
 
 
 def _xray_card(state) -> str:
-    servers = list(getattr(state.config, "servers", None) or [])
+    """Карточка Xray: импорт ссылки, кнопки и список серверов."""
     names = state.xray_server_names
     running = state.xray_running
-    state_text = k.t(
-        f"SOCKS5 127.0.0.1:{state.config.xray_port} · " +
-        ("подключён" if running else "остановлен") +
-        (f" · серверов {len(servers)}" if servers else " · серверов пока нет"),
-        12, k.c(k.BLUE) if running else k.c(k.TEXT_MUTE), k="xrayState")
-    buttons = []
-    if state.xray_ready:
-        buttons.append(k.button("Отключить Xray" if running else "Подключить Xray", not running,
+    ready = state.xray_ready
+    port = int(getattr(state.config, "xray_port", 10818) or 10818)
+    state_text = (f"SOCKS5 127.0.0.1:{port} · " + ("подключён" if running else "остановлен")
+                  + (f" · серверов {len(names)}" if names else " · серверов пока нет"))
+
+    field = k.text_input(
+        "xray_link_input",
+        str(getattr(state.config, "xray_link_input", "") or ""),
+        placeholder="vless://… или https://подписка",
+        extra='spellcheck="false"')
+
+    buttons = [
+        k.button("Добавить ссылку", primary=True, a=k.act("xray_add")),
+        k.button("Очистить список", a=k.act("xray_clear")),
+    ]
+    if ready:
+        buttons.append(k.button("Отключить Xray" if running else "Подключить Xray",
+                                primary=not running, outline=running,
                                 a=k.act("xray_toggle")))
     else:
-        buttons.append(k.button("Скачать Xray", True, a=k.act("xray_download")))
+        buttons.append(k.button("Скачать ядро", a=k.act("xray_download")))
     if names:
-        buttons.append(k.ghost("Сменить сервер", a=k.act("cfg_pick", "xray_server")))
-    content = k.col(
-        0,
-        k.card_header("Свой VPN (Xray)",
-                      "Вставьте vless://, vmess://, trojan://, ss:// или ссылку на подписку", None),
-        k.text_input(str(getattr(state.config, "xray_link_input", "") or ""),
-                     name="xray_link_input", width=640,
-                     placeholder="vless://… или https://подписка"),
-        k.m(k.row(10, k.button("Добавить ссылку", True, a=k.act("xray_add")),
-                  k.ghost("Очистить список", a=k.act("xray_clear"))), top=8),
-        k.m(state_text, top=10),
-        k.m(k.row(10, *buttons), top=8) if buttons else "",
-    )
-    return k.card(content, 18)
+        buttons.append(k.button("Сменить сервер", a=k.act("cfg_pick", "xray_server")))
 
-
-def build_vpn(state) -> str:
-    return k.col(0, k.m(_connect_card(state), bottom=14), k.m(_xray_card(state), bottom=14),
-                    k.m(_telegram_card(state), bottom=14),
-                 _help_card())
-
-
-def _connect_card(state) -> str:
-    vpn = state.incy_running
-    state_text = k.t("подключён" if vpn else "отключён", 18,
-                     k.c(k.BLUE) if vpn else k.c(k.TEXT), weight="semibold", wrap=False,
-                     k="vpnPageState")
-    port_text = k.t(f"SOCKS5 127.0.0.1:{state.incy_port}", 12, k.c(k.TEXT_MUTE), wrap=False,
-                    k="vpnPagePort")
-    connect = k.button("Отключить VPN" if vpn else "Подключить VPN", not vpn,
-                       a=k.act("toggle_vpn"), k="vpnPageConnectText", box_k="vpnPageConnect")
-    buttons = k.row(
-        10,
-        connect,
-        k.ghost("Открыть INCY", a=k.act("open_incy")),
-        k.ghost("Копировать адрес прокси", a=k.act("copy_proxy")),
-    )
-    content = k.col(
-        0,
-        k.card_header("Локальный клиент INCY",
-                      "Серверы выбираются в самом INCY, программа поднимает его и ждёт порт", None),
-        state_text,
-        k.m(port_text, top=4, bottom=14),
-        buttons,
-    )
-    return k.card(content, 18)
+    return k.card(
+        '<h3 class="card__title">Свой VPN (Xray)</h3>',
+        '<p class="card__hint">Вставьте vless://, vmess://, trojan://, ss:// или ссылку '
+        'на подписку — серверы добавятся в список ниже.</p>',
+        field,
+        k.toolbar(*buttons),
+        f'<p class="inline-note" data-k="xrayState">{k.esc(state_text)}</p>',
+        _xray_servers(state, names),
+        cls="vpn-import")
 
 
 def _telegram_card(state) -> str:
+    """Карточка Telegram: состояние моста, ссылка и кнопки."""
     configured = state.tg_configured
     running = state.tg_running
     link = state.tg_link
-    state_text = k.t("мост не настроен" if not configured else (
-        f"мост запущен, порт 127.0.0.1:{state.tg_port}" if running else "мост остановлен"),
-        13, k.c(k.TEXT_DIM), k="tgState")
-    link_text = k.t(link or "ссылка tg:// появится после запуска", 11, k.c(k.TEXT_MUTE),
-                    k="tgLink")
-    if configured:
-        first = k.button("Остановить мост" if running else "Включить мост", not running,
-                         a=k.act("tg_toggle"))
-        buttons = k.row(10, first,
-                        k.ghost("Открыть в Telegram", a=k.act("tg_open")),
-                        k.ghost("Копировать ссылку", a=k.act("tg_copy")))
+
+    if not configured:
+        tone = "off"
+        state_text = "мост tg-ws-proxy не настроен — нажмите «Скачать tg-ws-proxy»"
+    elif running:
+        tone = "on"
+        state_text = f"мост запущен, порт 127.0.0.1:{state.tg_port} слушает"
     else:
-        buttons = k.button("Скачать tg-ws-proxy", True, a=k.act("tg_download"))
-    content = k.col(
-        0,
-        k.card_header("Telegram", "Локальный MTProto-прокси tg-ws-proxy", None),
-        state_text,
-        k.m(link_text, top=6),
-        k.spacer(12),
-        buttons,
-        k.spacer(10),
-        k.small("Путь, порт и аргументы — в Настройках → Расширенные. tg-ws-proxy работает в трее, "
-                "а ссылку tg:// программа читает из его конфига (%APPDATA%\\TgWsProxy\\config.json) "
-                "и запоминает. Если ссылка не появилась, вставьте её вручную в настройках."),
-    )
-    return k.card(content, 18)
+        tone = "off"
+        state_text = "мост остановлен"
+
+    status = k.el(
+        k.dot(tone) + f'<span data-k="tgState">{k.esc(state_text)}</span>',
+        cls="tg-status")
+
+    link_value = k.el(
+        k.esc(link or "ссылка tg:// появится после запуска"), cls="tg-row__value",
+        tag="span", k="tgLink", css_=k.st(display="flex", align_items="center"))
+    link_row = k.el(
+        '<span class="tg-row__label">Ссылка</span>' + link_value
+        + (k.button("Открыть", small=True, a=k.act("tg_open"))
+           + k.button("Скопировать", small=True, a=k.act("tg_copy")) if configured else ""),
+        cls="tg-row")
+
+    if configured:
+        actions = k.toolbar(k.button("Остановить мост" if running else "Включить мост",
+                                     primary=not running, a=k.act("tg_toggle")))
+    else:
+        actions = k.toolbar(k.button("Скачать tg-ws-proxy", primary=True,
+                                     a=k.act("tg_download")))
+
+    steps = (
+        '<ol class="tg-steps">'
+        '<li>Путь, порт и аргументы моста — в Настройках → Расширенные.</li>'
+        '<li>tg-ws-proxy работает в трее, а ссылку tg:// программа читает из его конфига '
+        '(%APPDATA%\\TgWsProxy\\config.json) и запоминает.</li>'
+        '<li>Если ссылка не появилась, вставьте её вручную в настройках.</li>'
+        '</ol>')
+
+    return k.el(
+        '<h3 class="card__title">Telegram</h3>'
+        '<p class="card__hint">Что ввести в Telegram для выбранного маршрута: мост '
+        'поднимает локальный MTProto-прокси.</p>'
+        + status + link_row + actions + steps,
+        cls="card", tag="section", extra='id="tg-card"')
 
 
 def _help_card() -> str:
-    content = k.col(
-        0,
-        k.card_header("Как это работает", None, None),
-        k.body("1. Обход DPI (zapret) убирает блокировки YouTube и Discord без VPN."),
-        k.spacer(6),
-        k.body("2. VPN (INCY) поднимает локальный SOCKS5 — он нужен играм с античитом и стримам."),
-        k.spacer(6),
-        k.body("3. Telegram идёт через SOCKS5 или отдельный мост; ссылку tg:// строит сам мост."),
-    )
-    return k.card(content, 18)
+    return k.el(
+        '<h3 class="card__title">Как это работает</h3>'
+        '<p class="card__hint">Три пути трафика и чем они отличаются.</p>'
+        '<ol class="tg-steps">'
+        '<li>Обход DPI (zapret) убирает блокировки YouTube и Discord без VPN.</li>'
+        '<li>VPN (INCY или Xray) поднимает локальный SOCKS5 — он нужен играм с античитом '
+        'и стримам.</li>'
+        '<li>Telegram идёт через SOCKS5 или отдельный мост tg-ws-proxy; ссылку tg:// '
+        'строит сам мост.</li>'
+        '</ol>',
+        cls="card", tag="section")
+
+
+def build_vpn(state) -> str:
+    """Экран «VPN»: статус INCY, Xray, Telegram и пояснение."""
+    return "".join((
+        _connect_card(state),
+        _xray_card(state),
+        _telegram_card(state),
+        _help_card(),
+    ))
