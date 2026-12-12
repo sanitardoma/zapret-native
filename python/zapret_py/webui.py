@@ -2800,8 +2800,13 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
         height = min(height, max(660, int(screen_h * 0.80)))
         width = min(width, 1280)
         height = min(height, 800)
-    except Exception:  # noqa: BLE001, S110 - размер экрана не критичен
-        pass
+        # pywebview с нативной рамкой принимает физические пиксели: переводим DIP → px,
+        # иначе при 225 % масштабе CSS-вьюпорт сжимается и интерфейс обрезается.
+        width = int(width * scale)
+        height = int(height * scale)
+        min_width, min_height = int(1000 * scale), int(660 * scale)
+    except Exception:  # noqa: BLE001 - размер экрана не критичен
+        min_width, min_height = 1000, 660
     state.native_frame = True
     window = webview.create_window(
         "Запрет — обход блокировок",
@@ -2809,7 +2814,7 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
         js_api=api,
         width=width,
         height=height,
-        min_size=(1000, 660),
+        min_size=(min_width, min_height),
         frameless=False,
         background_color="#0D0F13",
         text_select=False,

@@ -146,12 +146,11 @@ def _node_card(title: str, status: str, detail: str, active: bool, key: str) -> 
     color = k.c(k.GREEN) if active else k.c(k.TEXT_MUTE)
     return k.el(
         k.t(title, 13.5, k.c(k.TEXT), weight="semibold", wrap=False)
-        + k.m(k.t(status, 12, color, wrap=False), top=3)
+        + k.m(k.t(status, 12, color, wrap=False, k=key), top=3)
         + k.m(k.t(detail, 10.5, k.c(k.TEXT_MUTE), wrap=False, trim=True), top=2),
         css_=k.st(width="230px", height="92px", border_radius="12px", background=k.c(k.RAISED),
                   border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 14px",
                   display="flex", flex_direction="column"),
-        k=key,
     )
 
 
@@ -189,7 +188,7 @@ def _build_diagram(state) -> str:
     internet = k.el(
         k.row(8, k.dot(k.c(k.GREEN), 8), k.t("Интернет", 13, k.c(k.TEXT), weight="semibold", wrap=False))
         + k.m(k.t("маршрут по умолчанию", 10.5, k.c(k.TEXT_MUTE)), top=4)
-        + k.m(k.t("всё в порядке" if state.engine_running or state.vpn_running else "не подключено", 12,
+        + k.m(k.t("всё в порядке" if (state.engine_running or state.vpn_running) else "прямой путь", 12,
                   k.c(k.GREEN) if (state.engine_running or state.vpn_running) else k.c(k.TEXT_MUTE)), top=2),
         css_=k.st(width="170px", border_radius="12px", background=k.c(k.RAISED),
                   border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 12px"),
