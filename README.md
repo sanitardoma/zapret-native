@@ -2,23 +2,28 @@
 
 [![build](https://github.com/sanitardoma/zapret-native/actions/workflows/build.yml/badge.svg)](../../actions)
 [![version](https://img.shields.io/badge/version-4.5.0-2ea043)](../../releases)
+[![python](https://img.shields.io/badge/python-4.5.0%20web--UI-3776ab)](python/)
 [![platform](https://img.shields.io/badge/c%23-WPF-555)](native/)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4)](#требования)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Обход блокировок DPI на Windows на базе [zapret](https://github.com/Flowseal/zapret-discord-youtube)
-(winws2), VPN-клиента INCY и Telegram-моста [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy).
-Две реализации с одинаковым набором функций:
+Обход блокировок DPI на Windows: [zapret](https://github.com/Flowseal/zapret-discord-youtube)
+(winws2), VPN-клиенты **INCY** и **Xray** (VLESS / VMess / Trojan / Shadowsocks), полный
+**TUN-режим** (tun2socks + wintun), Telegram-мост [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)
+и список заблокированных доменов **Re:filter** (~81 тыс.). Есть менеджер компонентов:
+программа сама проверяет версии и обновляет zapret, Xray, tg-ws-proxy, tun2socks и список.
 
-- **[`python/`](python/)** — **основная версия 4.5.0**: web-UI (pywebview) и tkinter-GUI,
-  релизы `python-v0.5.x`;
-- **[`native/`](native/)** — C#/WPF-версия 4.5.0 (вторичная, те же функции и тот же номер).
+Интерфейс web-UI повторяет [bypass-tray](https://github.com/Blazeeers/bypass-tray)
+(CSS и разметка, MIT): схема путей со скоростями по каждому маршруту, чипы сценариев,
+профили сервисов, аккордеоны настроек.
 
-Всё работает локально: без аккаунтов, облака и телеметрии.
+- **[`python/`](python/)** — **основная версия 4.5.0**: web-UI (pywebview) и tkinter-GUI;
+- **[`native/`](native/)** — C#/WPF-версия 4.5.0 (вторичная: тот же номер, интерфейс WPF).
+
+Все релизы нумеруются единым `vX.Y.Z` и содержат `ZapretPython.exe` и
+`ZapretNative-X.Y.Z.zip`. Всё работает локально: без аккаунтов, облака и телеметрии.
 
 ![Главная](screenshots/home.png)
-
-![Демо](screenshots/demo.gif)
 
 **Документация (GitHub Pages):** https://sanitardoma.github.io/zapret-native/
 
@@ -30,6 +35,10 @@
 - **Telegram грузится** — встроен мост `tg-ws-proxy`: скачивание, запуск, ссылка `tg://`
   и открытие в Telegram в один клик.
 - **Игры с античитом** — пауза обхода на время античита, VPN-режим только для нужного.
+- **Сайт блокируют целиком** — VPN: INCY или Xray (импорт `vless://`, `vmess://`,
+  `trojan://`, `ss://` и подписок), локальный SOCKS5; для игр с античитом — TUN-режим.
+- **Нужен список заблокированных сайтов** — Re:filter (~81 тыс. доменов) скачивается
+  и обновляется из программы, маршрут по списку виден на схеме.
 - **Разобраться, что именно блокирует** — «Диагноз DPI» объясняет причину (RST, таймаут,
   DNS, UDP) и подсказывает стратегию, вместо слепого перебора.
 
@@ -86,15 +95,20 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 в корне репозитория.
 ## Две версии
 
-- **[`python/`](python/)** — **основная версия**: полный набор функций, web-UI и tkinter-GUI, релизы python-v0.5.x.
+- **[`python/`](python/)** — **основная версия 4.5.0**: полный набор функций, web-UI и tkinter-GUI;
+  все релизы — единые `vX.Y.Z` с двумя артефактами.
 - **[`native/`](native/)** — C#/WPF-версия (вторичная): те же функции, поддерживается по мере переноса из Python.
   Подробности — [python/README.md](python/README.md).
 
 ## Скриншоты
 
-| VPN и Telegram | Диагностика | Настройки | Команды `Ctrl+K` |
-|---|---|---|---|
-| ![VPN](screenshots/vpn.png) | ![Диагностика](screenshots/diagnostics.png) | ![Настройки](screenshots/settings.png) | ![Палитра](screenshots/palette.png) |
+| Профили сервисов | VPN и Telegram | Диагностика |
+|---|---|---|
+| ![Профили](screenshots/profiles.png) | ![VPN](screenshots/vpn.png) | ![Диагностика](screenshots/diagnostics.png) |
+
+| Настройки и компоненты | Команды `Ctrl+K` |
+|---|---|
+| ![Настройки](screenshots/settings.png) | ![Палитра](screenshots/palette.png) |
 
 ## Требования
 
