@@ -2,8 +2,8 @@
 
 Две реализации с одинаковым набором функций:
 
-- **Python 4.4.0 — основная** (`python/`): web-UI (pywebview) и tkinter-GUI;
-- **C#/WPF 4.4.0 — вторичная** (`native/`).
+- **Python 4.5.0 — основная** (`python/`): web-UI (pywebview) и tkinter-GUI;
+- **C#/WPF 4.5.0 — вторичная** (`native/`).
 
 Внутри — обход DPI на базе [zapret](https://github.com/Flowseal/zapret-discord-youtube)
 (winws2), VPN-клиент INCY и Telegram-мост
@@ -28,7 +28,7 @@
 ## Быстрый старт
 
 1. Скачайте `ZapretPython.exe` из [Releases](https://github.com/sanitardoma/zapret-native/releases)
-   (основная версия) или `ZapretNative-4.4.0.zip` (C#-версия).
+   (основная версия) или `ZapretNative-4.5.0.zip` (C#-версия).
 2. Запустите от имени администратора (нужен драйвер WinDivert).
 3. В мастере укажите папку zapret.
 4. На Главной нажмите **«Подобрать и включить»**.

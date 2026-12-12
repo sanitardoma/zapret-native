@@ -99,6 +99,18 @@ def _map_chip(key: str, label: str, *, active: bool, a: dict | None = None,
             f'<span class="map-chip__label">{k.esc(label)}</span></button>')
 
 
+def _node_rate(item, *, measured: bool = True, key: str = "") -> str:
+    """Строка скорости узла: «↓ 12.3 KB/s ↑ 2.1 KB/s» или честное «не измеряется»."""
+    if not measured or not isinstance(item, dict) or item.get("in") is None:
+        return (f'<div class="map-node__metrics"><span data-k="{key}">'
+                "скорость не измеряется</span></div>")
+    from . import traffic
+
+    line = (f"↓ {traffic.format_rate(item.get('in'))} "
+            f"↑ {traffic.format_rate(item.get('out'))}")
+    return (f'<div class="map-node__metrics"><span data-k="{key}">{k.esc(line)}</span></div>')
+
+
 def _metrics(mbps: float, ping: int = 0) -> str:
     lines = []
     rate = _rate_text(mbps)
@@ -146,7 +158,6 @@ def _diagram(state) -> str:
     samples = state.speed_samples()
     mbps = float(samples[0][0]) if samples else 0.0
     health = state.health()
-    ping = int(health.get("ping") or 0)
 
     yt_word, _yt_ok, yt_ms = _check(state, "YouTube")
     dc_word, _dc_ok, dc_ms = _check(state, "Discord")
@@ -165,18 +176,35 @@ def _diagram(state) -> str:
     wan_body = ('<div class="map-node__meta">маршрут по умолчанию</div>'
                 f'<div class="map-node__main">{k.esc(wan_main)}</div>' + _metrics(mbps))
 
-    direct_body = ('<div class="map-node__meta">оценка</div>' + _metrics(mbps, ping))
+    rates = state.traffic_rates
+    refilter = state.refilter_info
+    tun = state.tun_info
+    direct_body = ('<div class="map-node__meta">оценка</div>'
+                   + _node_rate(rates.get("direct") or {}, key="rateDirect"))
     zapret_body = (f'<div class="map-node__main">пресетов: {presets_count}</div>'
-                   f'<div class="map-node__meta">пресет: {k.esc(preset or "не выбран")}</div>')
+                   f'<div class="map-node__meta">пресет: {k.esc(preset or "не выбран")}</div>'
+                   + _node_rate(rates.get("zapret") or {},
+                                measured=bool((rates.get("zapret") or {}).get("measured")),
+                                key="rateZapret"))
     if state.scan.running:
         zapret_body += '<div class="map-node__meta">идёт подбор…</div>'
     vpn_body = (f'<div class="map-node__main">{k.esc("подключён" if vpn else "отключён")}</div>'
                 f'<div class="map-node__meta">SOCKS5 127.0.0.1:{state.vpn_port}</div>'
-                f'<div class="map-node__meta">{k.esc(state.vpn_provider or "VPN")}</div>')
+                f'<div class="map-node__meta">{k.esc(state.vpn_provider or "VPN")}</div>'
+                + _node_rate(rates.get("vpn") or {},
+                             measured=bool((rates.get("vpn") or {}).get("available")),
+                             key="rateVpn"))
     tg_body = (f'<div class="map-node__main">{"порт 127.0.0.1:" + str(state.tg_port) if tg else "остановлен"}</div>'
                '<div class="map-node__meta">локальный MTProto-мост</div>')
-    tun_body = ('<div class="map-node__main">не поддерживается</div>'
-                '<div class="map-node__meta">нужен wintun + tun2socks</div>')
+    if tun.get("running"):
+        tun_body = ('<div class="map-node__main" data-k="tunState">включён</div>'
+                    f'<div class="map-node__meta">адаптер ZapretTun · {k.esc(str(tun.get("address") or ""))}</div>')
+    elif tun.get("available"):
+        tun_body = ('<div class="map-node__main" data-k="tunState">выключен</div>'
+                    '<div class="map-node__meta">tun2socks + wintun</div>')
+    else:
+        tun_body = ('<div class="map-node__main" data-k="tunState">недоступен</div>'
+                    f'<div class="map-node__meta">{k.esc(str(tun.get("reason") or "нет tun2socks"))}</div>')
 
     # Включённые профили — чипы внутри узлов и карточки в колонке адресатов.
     from .webui_profiles import PROFILES
@@ -207,11 +235,13 @@ def _diagram(state) -> str:
         tone="" if _dc_ok is None else ("ok" if _dc_ok else "fail"),
         detail="" if not dc_ms else f"ответ {dc_ms}",
         probe=k.act("run_checks", True)))
+    blocked_count = int(refilter.get("count") or 0)
+    blocked_detail = (f"{blocked_count} доменов через VPN"
+                      if refilter.get("enabled", True) else "список Re:filter выключен")
     dests["vpn"].append(_map_dest(
         "Заблокированные сайты", owner="vpn",
         status_word=("через VPN" if vpn else "VPN отключён"),
-        tone="ok" if vpn else "", detail=f"через {state.vpn_provider or 'VPN'}"
-        if vpn else "включите VPN, если обход не справляется"))
+        tone="ok" if vpn else "", detail=blocked_detail, dest_id="blocked"))
     dests["tgws"].append(_map_dest(
         "Telegram", owner="tgws", status_word=tg_word,
         tone="" if tg_ok is None else ("ok" if tg_ok else "fail"),
@@ -255,9 +285,13 @@ def _diagram(state) -> str:
                     active=tg, muted=not tg, body=tg_body)
         + dests_html("tgws")
         + '<div class="map-tun-panel">'
-        + _map_chip("tun", "TUN недоступен", active=False, disabled=True)
-        + '<span class="map-tun-panel__hint">в этой сборке TUN нет</span></div>'
-        + _map_node("tun", "route", "TUN", dot_kind="off", active=False, muted=True,
+        + _map_chip("tun", "Выключить TUN" if tun.get("enabled") else "Включить TUN",
+                    active=bool(tun.get("enabled")), a=k.act("tun_toggle"),
+                    disabled=not tun.get("available"))
+        + '<span class="map-tun-panel__hint">TUN выключает zapret</span></div>'
+        + _map_node("tun", "route", "TUN",
+                    dot_kind="on" if tun.get("running") else "off",
+                    active=bool(tun.get("running")), muted=not tun.get("enabled"),
                     body=tun_body, profiles="".join(chip_rows["tun"]))
     )
 

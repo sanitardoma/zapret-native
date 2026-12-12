@@ -16,6 +16,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 USER_AGENT = "ZapretPy/4.2"
 RELEASE_API = "https://api.github.com/repos/XTLS/Xray-core/releases/latest"
 DEFAULT_PORT = 10818
+#: Порт локального API Xray (StatsService).
+STATS_PORT = 10085
 
 
 def _b64(text: str) -> str:
@@ -148,9 +150,19 @@ def build_config(server: dict, port: int = DEFAULT_PORT) -> dict:
             "password": server.get("password", "")}]}, "streamSettings": stream}
     return {
         "log": {"loglevel": "warning"},
-        "inbounds": [{"port": port, "listen": "127.0.0.1", "protocol": "socks",
-                      "settings": {"auth": "noauth", "udp": True}}],
+        "api": {"tag": "api", "services": ["StatsService"]},
+        "stats": {},
+        "policy": {"system": {"statsInboundUplink": True,
+                              "statsInboundDownlink": True}},
+        "inbounds": [
+            {"port": port, "listen": "127.0.0.1", "protocol": "socks",
+             "settings": {"auth": "noauth", "udp": True}},
+            {"listen": "127.0.0.1", "port": STATS_PORT, "protocol": "dokodemo-door",
+             "settings": {"address": "127.0.0.1"}, "tag": "api"},
+        ],
         "outbounds": [outbound, {"protocol": "freedom", "tag": "direct"}],
+        "routing": {"rules": [{"type": "field", "inboundTag": ["api"],
+                               "outboundTag": "api"}]},
     }
 
 
@@ -225,6 +237,9 @@ class XrayClient:
         port = int(getattr(self.config, "xray_port", DEFAULT_PORT) or DEFAULT_PORT)
         config_path.write_text(json.dumps(build_config(server, port), ensure_ascii=False, indent=2),
                                encoding="utf-8")
+        ok, message = self.test_config(str(config_path))
+        if not ok:
+            return False, "конфиг Xray отклонён: " + message
         flags = 0x08000000 if os.name == "nt" else 0
         try:
             self._process = subprocess.Popen(
@@ -242,6 +257,54 @@ class XrayClient:
             time.sleep(0.5)
         self.stop()
         return False, "Xray не открыл SOCKS-порт"
+
+    def test_config(self, path: str) -> tuple[bool, str]:
+        """`xray -test`: проверка конфига до запуска (без окна консоли)."""
+        exe = self.exe_path
+        if not exe:
+            return True, ""
+        from . import winproc
+
+        try:
+            completed = winproc.run_hidden([exe, "run", "-test", "-c", path],
+                                           timeout=30)
+        except (OSError, ValueError) as error:
+            return True, str(error)
+        output = ((completed.stdout or b"") + (completed.stderr or b"")).decode(
+            "utf-8", "replace")
+        if int(completed.returncode or 0) == 0:
+            return True, ""
+        return False, output[-400:].strip() or f"код {completed.returncode}"
+
+    def stats_values(self) -> dict[str, int]:
+        """Статистика Xray (`api statsquery`): байты по направлениям."""
+        exe = self.exe_path
+        if not exe or not self.running:
+            return {}
+        from . import winproc
+
+        try:
+            completed = winproc.run_hidden(
+                [exe, "api", "statsquery", "--server=127.0.0.1:10085",
+                 "-pattern", ""], timeout=10)
+        except (OSError, ValueError):
+            return {}
+        text = ((completed.stdout or b"") + (completed.stderr or b"")).decode(
+            "utf-8", "replace")
+        values: dict[str, int] = {}
+        name = ""
+        for line in text.splitlines():
+            striped = line.strip()
+            if striped.startswith("name:"):
+                name = striped.split(":", 1)[1].strip().strip('"')
+            elif striped.startswith("value:") and name:
+                raw = striped.split(":", 1)[1].strip()
+                try:
+                    values[name] = int(raw)
+                except ValueError:
+                    pass
+                name = ""
+        return values
 
     def stop(self) -> None:
         if self._process is not None and self._process.poll() is None:

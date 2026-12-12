@@ -1,5 +1,19 @@
 # Сторонние материалы
 
+## Компоненты, которые программа скачивает сама
+
+Скачиваются с официальных релизов GitHub и не входят в поставку — но их
+лицензии важно знать:
+
+| Компонент | Источник | Лицензия |
+|---|---|---|
+| zapret | Flowseal/zapret-discord-youtube | MIT |
+| Xray-core | XTLS/Xray-core | MPL-2.0 |
+| tg-ws-proxy | Flowseal/tg-ws-proxy | MIT |
+| tun2socks | xjasonlyu/tun2socks | MIT |
+| WinTun (wintun.dll 0.14.1) | wintun.net, зеркало в репозитории appium/appium-ios-tuntap | Prebuilt Binaries License (см. `LICENSE.txt` в архиве WinTun) |
+| Список Re:filter | 1andrevich/Re-filter-lists | MIT |
+
 ## bypass-tray (CSS и приёмы разметки)
 
 - Проект: **Blazeeers/bypass-tray** — https://github.com/Blazeeers/bypass-tray

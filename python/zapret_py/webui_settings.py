@@ -91,6 +91,7 @@ def build_settings(state) -> str:
         k.accordion("Стабильность", _stability(state), k_section="stability"),
         k.accordion("Интерфейс", _interface(state), k_section="ui"),
         k.accordion("Программа", _program(state), k_section="program"),
+        k.accordion("Компоненты", _components(state), k_section="components"),
         k.accordion("Расширенные", _advanced(state), k_section="advanced"),
     )
 
@@ -471,6 +472,71 @@ def _vpn_rows(state) -> list[str]:
         _switch("Перезапускать мост при падении", state.config.tg_watchdog,
                 k.act("cfg_bool", "tg_watchdog")),
     ]
+
+
+def _component_row(row: dict) -> str:
+    """Строка компонента: имя, версия, бейдж и кнопка действия."""
+    cid = str(row.get("id") or "")
+    version = str(row.get("version") or "")
+    latest = str(row.get("latest") or "")
+    if row.get("update_available"):
+        state_badge = k.badge("есть " + (latest or "обновление"), "warn")
+    elif latest:
+        state_badge = k.badge("актуально", "ok")
+    else:
+        state_badge = k.badge("не проверено", "muted")
+    if cid == "zapret":
+        button = k.button("Обновить zapret", small=True, a=k.act("update_zapret"))
+    elif cid == "refilter":
+        button = k.button("Обновить список", small=True, a=k.act("refilter_update"))
+    elif not row.get("installed"):
+        button = k.button("Установить", small=True, primary=True,
+                          a=k.act("component_install", cid))
+    elif row.get("update_available"):
+        button = k.button("Обновить", small=True, primary=True,
+                          a=k.act("component_install", cid))
+    else:
+        button = ""
+    return ('<div class="status" style="padding:8px 0;border-bottom:1px solid var(--border)">'
+            f'<span class="status__text">{k.esc(str(row.get("title") or cid))}</span>'
+            f'<span class="status__detail">{k.esc(version or "не установлен")}</span>'
+            f'{state_badge}'
+            f'<span class="status__time">{button}</span></div>')
+
+
+def _components(state) -> str:
+    rows = state.components_rows
+    refilter = state.refilter_info
+    tun = state.tun_info
+    refilter_on = bool(refilter.get("enabled", True))
+    list_rows = "".join(_component_row(row) for row in rows)
+    if not list_rows:
+        list_rows = _note("Список компонентов пуст — нажмите «Проверить обновления».")
+    blocker = (f'{int(refilter.get("count") or 0)} доменов · '
+               f'{refilter.get("installed") and "файл на месте" or "файл не скачан"}')
+    tun_state = ("включён" if tun.get("running") else
+                 "выключен" if tun.get("available") else "движок не установлен")
+    return _flow(
+        k.field("", k.row(
+            8,
+            k.button("Проверить обновления", small=True, a=k.act("components_check")),
+        ), "Проверка идёт через GitHub: версии zapret, Xray, tg-ws-proxy, tun2socks и списка Re:filter"),
+        list_rows,
+        _field("Заблокированные сайты (Re:filter)",
+               k.row(8, k.switch("Идти через VPN по списку Re:filter", on=refilter_on,
+                                 a=k.act("refilter_toggle")),
+                     k.button("Обновить список", small=True, a=k.act("refilter_update"))),
+               hint=blocker),
+        _field("TUN (полный туннель)",
+               k.row(8,
+                     k.switch("Включить TUN", on=bool(tun.get("running")),
+                              a=k.act("tun_toggle")),
+                     (k.button("Скачать tun2socks", small=True, primary=True,
+                               a=k.act("tun_install"))
+                      if not tun.get("available") else "")),
+               hint=f"Сейчас: {tun_state}. Требует прав администратора и VPN, "
+                    "конфликтует с обходом DPI — обход будет остановлен."),
+    )
 
 
 def _advanced(state) -> str:

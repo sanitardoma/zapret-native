@@ -97,7 +97,7 @@
   "speed_history": [],
   "scan_history": [
     {
-      "at": 1797083210.2317967,
+      "at": 1797085292.94899,
       "preset": "general.bat",
       "ok": 12,
       "total": 12,
@@ -174,6 +174,10 @@
   "xray_link_input": "",
   "xray_server": "",
   "xray_auto_start": false,
+  "blocked_list_enabled": true,
+  "tun_engine": "",
+  "tun_dns": "8.8.8.8",
+  "tun_bypass_subnets": [],
   "quic_discord": false,
   "wizard_done": false,
   "tray": true,

@@ -196,6 +196,11 @@ class UiState:
         self.tray = None
         self._scan_shown = -1
         self._cache: dict[str, tuple[float, Any]] = {}
+        self._traffic = None
+        self._traffic_at = 0.0
+        self._traffic_state: dict[str, Any] = {}
+        self._traffic_busy = False
+        self._demo_rates = False
         self._save_failed = False
         self._diagnosis: dict[str, Any] | None = None
         self._journal_filter = "all"
@@ -704,6 +709,67 @@ class UiState:
     @property
     def foreign_count(self) -> int:
         return len(self._cached("foreign", 3.0, self.engine.foreign_pids) or [])
+
+    @property
+    def tun_info(self) -> dict[str, Any]:
+        """Состояние TUN (кэш 3 с: проверка адаптера идёт через netsh)."""
+        from . import tun
+
+        value = self._cached("tun_state", 3.0, lambda: tun.status(self.data_dir))
+        if not isinstance(value, dict):
+            value = {"available": False, "enabled": False, "reason": "нет данных"}
+        return value
+
+    @property
+    def refilter_info(self) -> dict[str, Any]:
+        """Список Re:filter: установлен, число доменов, включён ли."""
+        from . import refilter
+
+        value = self._cached("refilter", 30.0,
+                             lambda: refilter.info(self.data_dir, self.config))
+        if not isinstance(value, dict):
+            value = {"installed": False, "count": 0,
+                     "enabled": bool(getattr(self.config, "blocked_list_enabled", True))}
+        return value
+
+    @property
+    def components_rows(self) -> list[dict[str, Any]]:
+        """Строки менеджера компонентов (сеть не используется)."""
+        from . import components
+
+        value = self._cached("components", 5.0,
+                             lambda: components.status(self.data_dir, self.config))
+        return value if isinstance(value, list) else []
+
+    @property
+    def traffic_rates(self) -> dict[str, Any]:
+        """Скорости по путям; опрос не чаще раза в 2 с."""
+        from . import traffic
+
+        if self._demo_rates:
+            return self._traffic_state
+        now = time.monotonic()
+        if self._traffic_at and now - self._traffic_at < 2.0:
+            return self._traffic_state
+        self._traffic_at = now
+        if self._traffic_busy:
+            return self._traffic_state
+        # `xray api statsquery` — отдельный процесс: считаем в фоне, чтобы тик
+        # интерфейса не ждал ответа.
+        self._traffic_busy = True
+
+        def worker() -> None:
+            try:
+                if self._traffic is None:
+                    self._traffic = traffic.Rates(xray_exe=self.xray.exe_path)
+                self._traffic_state = self._traffic.update()
+            except Exception:  # noqa: BLE001 - счётчик не должен ронять тик
+                self._traffic_state = {}
+            finally:
+                self._traffic_busy = False
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self._traffic_state
 
     @property
     def engine_running(self) -> bool:
@@ -1333,6 +1399,100 @@ class Api:
             if not ok:
                 self.state.journal.error("Xray: " + error)
         return self._render()
+
+    # --- компоненты, Re:filter и TUN
+    def act_components_check(self) -> dict[str, Any]:
+        from . import components
+
+        result = components.check_updates(self.state.data_dir, self.state.config,
+                                          force=True)
+        self.state._cache.pop("components", None)
+        if result.get("ok"):
+            rows = self.state.components_rows
+            pending = [row for row in rows if row.get("update_available")]
+            self.state.journal.info(
+                "Компоненты: проверено, обновлений " + str(len(pending))
+                if pending else "Компоненты: всё актуально")
+        else:
+            self.state.journal.warn("Компоненты: " + str(result.get("error") or "нет связи"))
+        return self._render()
+
+    def act_component_install(self, component_id: str) -> dict[str, Any]:
+        from . import components
+
+        cid = str(component_id)
+
+        def worker() -> None:
+            result = components.install(self.state.data_dir, self.state.config, cid)
+            if result.get("ok"):
+                self.state.journal.info(f"Компонент {cid}: " + str(result.get("message") or "готово"))
+            else:
+                self.state.journal.warn(f"Компонент {cid}: " + str(result.get("message") or "ошибка"))
+            self.state._cache.pop("components", None)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self._render()
+
+    def act_refilter_update(self) -> dict[str, Any]:
+        from . import refilter
+
+        def worker() -> None:
+            result = refilter.update(self.state.data_dir)
+            if result.get("ok"):
+                self.state.journal.info(
+                    "Re:filter: доменов " + str(result.get("count") or 0))
+            else:
+                self.state.journal.warn("Re:filter: " + str(result.get("error") or "ошибка"))
+            self.state._cache.pop("refilter", None)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self._render()
+
+    def act_refilter_toggle(self) -> dict[str, Any]:
+        self.state.config.blocked_list_enabled = not bool(
+            getattr(self.state.config, "blocked_list_enabled", True))
+        self.state.save()
+        self.state._cache.pop("refilter", None)
+        state = "включён" if self.state.config.blocked_list_enabled else "выключен"
+        self.state.journal.info("Список Re:filter " + state)
+        return self._render()
+
+    def act_tun_toggle(self) -> dict[str, Any]:
+        from . import tun
+
+        state = self.state
+        info = state.tun_info
+        if info.get("enabled"):
+            result = tun.stop(state.data_dir, journal=state.journal)
+            state._cache.pop("tun_state", None)
+            return self._render()
+        if not state.elevated:
+            self.state.journal.warn("TUN: нужны права администратора")
+            return self._render()
+        socks_port = 0
+        server_host = ""
+        if state.xray.running:
+            socks_port = int(getattr(state.config, "xray_port", 10818) or 10818)
+            server_host = str((state.xray._server() or {}).get("host") or "")
+        elif state.incy.running:
+            socks_port = int(state.incy_port)
+        if not socks_port:
+            self.state.journal.warn("TUN: сначала подключите VPN (Xray или INCY)")
+            return self._render()
+        if state.engine.running:
+            state.engine.stop()
+            self.state.journal.info("TUN: обход DPI остановлен (конфликт WinDivert и wintun)")
+        result = tun.start(state.data_dir, socks_port=socks_port,
+                           server_host=server_host, elevated=state.elevated,
+                           journal=state.journal)
+        state._cache.pop("tun_state", None)
+        if not result.get("ok"):
+            self.state.journal.error("TUN: " + str(result.get("message") or "не удалось"))
+        return self._render()
+
+    def act_tun_install(self) -> dict[str, Any]:
+        self.state.journal.info("TUN: скачиваю tun2socks и wintun…")
+        return self.act_component_install("tun2socks")
 
 
     def act_killswitch_off(self) -> dict[str, Any]:
@@ -2560,6 +2720,31 @@ def _home_snapshot(state: UiState) -> dict[str, Any]:
     }
     if scan.best_text():
         text["scanBest"] = scan.best_text()
+    try:
+        from . import traffic as traffic_module
+
+        rates = state.traffic_rates
+        vpn = rates.get("vpn") or {}
+        direct = rates.get("direct") or {}
+        zapret = rates.get("zapret") or {}
+
+        def rate_text(item: dict, available: bool = True) -> str:
+            if not available or item.get("in") is None:
+                return "не измеряется"
+            return (f"↓ {traffic_module.format_rate(item.get('in'))} "
+                    f"↑ {traffic_module.format_rate(item.get('out'))}")
+
+        text["rateVpn"] = rate_text(vpn, bool(vpn.get("available")))
+        text["rateZapret"] = rate_text(zapret, bool(zapret.get("measured")))
+        text["rateDirect"] = rate_text(direct)
+        text["blockedCount"] = f"доменов: {int(state.refilter_info.get('count') or 0)}"
+    except Exception as error:  # noqa: BLE001 - счётчики не должны ломать тик
+        text["rateVpn"] = "не измеряется"
+        del error
+    tun_info = state.tun_info
+    text["tunState"] = ("включён" if tun_info.get("running") else
+                        "выключен" if tun_info.get("available") else "недоступен")
+    text["tunChipText"] = "Выключить TUN" if tun_info.get("enabled") else "Включить TUN"
     snap: dict[str, Any] = {
         "text": text,
         "bg": {"pillDot": k.c(k.AMBER) if scan.running else (
@@ -2679,6 +2864,14 @@ def _demo_state(screen: str = "home") -> UiState:
     store = ConfigStore(_assets_dir() / "demo-config.json")
     state = UiState(store, config, Journal(), _DemoEngine(), _DemoScanner(), _DemoIncy(), _DemoTelegram())
     state.screen = screen
+    # Демо-данные для скриншотов: счётчики путей без живой сети.
+    state._demo_rates = True
+    state._traffic_state = {
+        "vpn": {"in": 214_000.0, "out": 61_000.0, "available": True, "reason": ""},
+        "zapret": {"in": 1_640_000.0, "out": 240_000.0, "measured": True},
+        "direct": {"in": 385_000.0, "out": 92_000.0, "estimate": True},
+        "at": 0,
+    }
     return state
 
 

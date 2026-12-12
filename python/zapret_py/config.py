@@ -172,6 +172,10 @@ class Config:
     xray_link_input: str = ""
     xray_server: str = ""
     xray_auto_start: bool = False
+    blocked_list_enabled: bool = True
+    tun_engine: str = ""
+    tun_dns: str = "8.8.8.8"
+    tun_bypass_subnets: list[str] = field(default_factory=list)
     quic_discord: bool = False
     wizard_done: bool = False
     tray: bool = True
