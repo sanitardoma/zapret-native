@@ -73,5 +73,6 @@ def test_components_check_offline(tmp_path: Path, monkeypatch) -> None:
             break
         time.sleep(0.02)
     assert state.job("components")["done"] is True
+    # «готово» выставляется после записи в журнал — проверяем сразу.
     assert any("Проверка компонентов" in text
                for _stamp, _level, text in state.journal_rows())

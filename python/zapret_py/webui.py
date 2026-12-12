@@ -848,15 +848,17 @@ class UiState:
                         job["message"] = str(result["message"])
             except Exception as exc:  # noqa: BLE001 - задача не должна ронять окно
                 ok, error = False, f"{type(exc).__name__}: {exc}"
-            with self._jobs_lock:
-                job.update(done=True, ok=ok, error=error)
-                if ok:
-                    job["percent"] = 100
+            # Сначала журнал, потом признак «готово»: иначе тест/UI увидит
+            # завершённую задачу раньше, чем появится её запись в журнале.
             if ok:
                 self.journal.info(f"{title}: готово" +
                                   (f" · {job['message']}" if job["message"] else ""))
             else:
                 self.journal.error(f"{title}: {error or 'ошибка'}")
+            with self._jobs_lock:
+                job.update(done=True, ok=ok, error=error)
+                if ok:
+                    job["percent"] = 100
             self._cache_dirty = True
 
         threading.Thread(target=run, daemon=True, name=f"job-{name}").start()
