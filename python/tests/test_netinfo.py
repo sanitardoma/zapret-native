@@ -89,7 +89,8 @@ def test_ticker_ignores_unknown_fingerprint() -> None:
 def test_install_launches_script(monkeypatch, tmp_path: Path) -> None:
     script = tmp_path / "apply-update.cmd"
     script.write_text("@echo off\n", encoding="utf-8")
-    monkeypatch.setattr(updateguard, "stage_update", lambda url, target, sha="": (True, str(script)))
+    monkeypatch.setattr(updateguard, "stage_update",
+                        lambda url, target, sha="", progress=None: (True, str(script)))
     calls: list[list[str]] = []
 
     def fake_popen(arguments, **kwargs):
@@ -102,6 +103,7 @@ def test_install_launches_script(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_install_reports_download_error(monkeypatch) -> None:
-    monkeypatch.setattr(updateguard, "stage_update", lambda url, target, sha="": (False, "сеть недоступна"))
+    monkeypatch.setattr(updateguard, "stage_update",
+                        lambda url, target, sha="", progress=None: (False, "сеть недоступна"))
     ok, error = updateguard.install("https://example.com/app.exe", "app.exe")
     assert not ok and "сеть" in error

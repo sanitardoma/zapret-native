@@ -39,8 +39,26 @@ def _assets_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "webui"
 
 
+_ASSETS: dict[tuple[str, float], str] = {}
+
+
 def _asset(name: str) -> str:
-    return (_assets_dir() / name).read_text(encoding="utf-8")
+    """Текст ассета с кэшем по mtime: рендер не перечитывает CSS каждый раз."""
+    path = _assets_dir() / name
+    try:
+        stamp = path.stat().st_mtime
+    except OSError:
+        return path.read_text(encoding="utf-8")
+    key = (str(path), stamp)
+    cached = _ASSETS.get(key)
+    if cached is not None:
+        return cached
+    text = path.read_text(encoding="utf-8")
+    # Держим только актуальные версии: смена файла меняет ключ.
+    for stale in [item for item in _ASSETS if item[0] == str(path) and item != key]:
+        _ASSETS.pop(stale, None)
+    _ASSETS[key] = text
+    return text
 
 
 # ---------------------------------------------------------------- Подбор пресета
@@ -196,10 +214,17 @@ class UiState:
         self.tray = None
         self._scan_shown = -1
         self._cache: dict[str, tuple[float, Any]] = {}
+        self._cache_lock = threading.Lock()
         self._traffic = None
         self._traffic_at = 0.0
         self._traffic_state: dict[str, Any] = {}
         self._traffic_busy = False
+        self._pending: set[str] = set()
+        self._probe_slots = threading.Semaphore(3)
+        self._cache_dirty = False
+        self.jobs: dict[str, dict[str, Any]] = {}
+        self._jobs_lock = threading.Lock()
+        self._shutting_down = False
         self._demo_rates = False
         self._save_failed = False
         self._diagnosis: dict[str, Any] | None = None
@@ -631,10 +656,14 @@ class UiState:
         return error
 
     def toggle_vpn(self) -> str:
+        for key in ("incy_running", "vpn_port"):
+            self._cache.pop(key, None)
         if self.incy.running:
             self.incy.stop()
+            self._cache.pop("incy_running", None)
             return ""
         started, error = self.incy.start()
+        self._cache.pop("incy_running", None)
         if not started:
             return error
         return ""
@@ -646,6 +675,124 @@ class UiState:
             _ok, info = killswitch.disable()
             self.journal.info("Kill switch: " + info)
         self.journal.info("Всё выключено: обход, VPN, прокси")
+
+    # --- фоновый кэш: тяжёлые проверки не блокируют отрисовку
+    def _bg_cache(self, name: str, ttl: float, producer, default):
+        """Вернуть кэш; если он устарел — обновить в фоне, не ожидая ответа.
+
+        Первый вызов отдаёт ``default`` (обычно «проверяется…»), поток кладёт
+        результат в ``_cache`` и поднимает ``_cache_dirty``, чтобы тик
+        перерисовал экран. Так PowerShell/netsh больше не держат UI.
+        """
+        now = time.monotonic()
+        entry = self._cache.get(name)
+        if entry and now - entry[0] < ttl:
+            return entry[1]
+        value = entry[1] if entry else default
+        with self._cache_lock:
+            if name in self._pending:
+                return value
+            self._pending.add(name)
+
+        def worker() -> None:
+            with self._probe_slots:  # не больше трёх PowerShell/netsh разом
+                try:
+                    result = producer()
+                except Exception as error:  # noqa: BLE001 - проверка не должна ронять окно
+                    self.journal.warn(f"Проверка {name}: {error}")
+                    result = default
+                if result is None:
+                    result = default
+            self._cache[name] = (time.monotonic(), result)
+            with self._cache_lock:
+                self._pending.discard(name)
+            self._cache_dirty = True
+
+        threading.Thread(target=worker, daemon=True, name=f"probe-{name}").start()
+        return value
+
+    # --- фоновые задачи с прогрессом (обновление, сетевые проверки)
+    def start_job(self, name: str, title: str, worker) -> bool:
+        """Запустить задачу в фоне; повторный запуск той же задачи игнорируется.
+
+        ``worker(report)`` получает ``report(percent=None, message=None)`` и
+        возвращает dict с ``ok``/``error``/``message``. Результат виден в
+        ``job_line`` (строка тика) и в журнале.
+        """
+        with self._jobs_lock:
+            current = self.jobs.get(name)
+            if current and not current.get("done"):
+                return False
+            job = {"name": name, "title": title, "percent": 0, "message": "",
+                   "done": False, "ok": None, "error": "", "started": time.time()}
+            self.jobs[name] = job
+
+        def report(percent=None, message=None) -> None:
+            with self._jobs_lock:
+                if percent is not None:
+                    job["percent"] = max(0, min(100, int(percent)))
+                if message:
+                    job["message"] = str(message)
+
+        def run() -> None:
+            ok, error = True, ""
+            try:
+                result = worker(report)
+                if isinstance(result, dict):
+                    ok = bool(result.get("ok", True))
+                    error = str(result.get("error") or "")
+                    if ok and result.get("message"):
+                        job["message"] = str(result["message"])
+            except Exception as exc:  # noqa: BLE001 - задача не должна ронять окно
+                ok, error = False, f"{type(exc).__name__}: {exc}"
+            with self._jobs_lock:
+                job.update(done=True, ok=ok, error=error)
+                if ok:
+                    job["percent"] = 100
+            if ok:
+                self.journal.info(f"{title}: готово" +
+                                  (f" · {job['message']}" if job["message"] else ""))
+            else:
+                self.journal.error(f"{title}: {error or 'ошибка'}")
+            self._cache_dirty = True
+
+        threading.Thread(target=run, daemon=True, name=f"job-{name}").start()
+        return True
+
+    def job(self, name: str) -> dict[str, Any] | None:
+        with self._jobs_lock:
+            job = self.jobs.get(name)
+            return dict(job) if job else None
+
+    def job_line(self, name: str) -> str:
+        job = self.job(name)
+        if not job:
+            return ""
+        if job.get("done"):
+            prefix = "готово" if job.get("ok") else "ошибка"
+            tail = job.get("message") or job.get("error") or ""
+            return f"{prefix} · {tail}" if tail else prefix
+        parts = [str(job.get("message") or job.get("title") or "")]
+        if job.get("percent"):
+            parts.append(f"{job['percent']}%")
+        return " · ".join(part for part in parts if part)
+
+    def job_percent(self, name: str) -> int:
+        job = self.job(name)
+        if not job:
+            return 0
+        return 100 if job.get("done") else int(job.get("percent") or 0)
+
+    def warm_caches(self) -> None:
+        """Разогреть тяжёлые проверки сразу после открытия окна."""
+        for name in ("ipv6_state", "network_name", "conflicts_text", "doh_state",
+                     "tun_info", "refilter_info", "components_rows",
+                     "system_dns_state", "dns_verdict_text", "ipv6_verdict_text",
+                     "browser_probe_ok"):
+            try:
+                getattr(self, name)
+            except Exception as error:  # noqa: BLE001 - прогрев не критичен
+                self.journal.warn(f"Прогрев {name}: {error}")
 
     # --- кэш медленных проверок (tasklist, sc query) на пару секунд
     def _cached(self, name: str, ttl: float, producer):
@@ -712,33 +859,34 @@ class UiState:
 
     @property
     def tun_info(self) -> dict[str, Any]:
-        """Состояние TUN (кэш 3 с: проверка адаптера идёт через netsh)."""
+        """Состояние TUN: adapter/route проверяются в фоне (netsh + PowerShell)."""
         from . import tun
 
-        value = self._cached("tun_state", 3.0, lambda: tun.status(self.data_dir))
-        if not isinstance(value, dict):
-            value = {"available": False, "enabled": False, "reason": "нет данных"}
-        return value
+        default = {"available": False, "enabled": False, "running": False,
+                   "adapter": False, "route": False, "reason": "проверяется…"}
+        value = self._bg_cache("tun_state", 30.0,
+                               lambda: tun.status(self.data_dir), default)
+        return value if isinstance(value, dict) else default
 
     @property
     def refilter_info(self) -> dict[str, Any]:
-        """Список Re:filter: установлен, число доменов, включён ли."""
+        """Список Re:filter: разбор 1.7 МБ GeoSite идёт в фоне."""
         from . import refilter
 
-        value = self._cached("refilter", 30.0,
-                             lambda: refilter.info(self.data_dir, self.config))
-        if not isinstance(value, dict):
-            value = {"installed": False, "count": 0,
-                     "enabled": bool(getattr(self.config, "blocked_list_enabled", True))}
-        return value
+        default = {"installed": False, "count": 0, "size": 0, "updated": 0.0,
+                   "version": "", "source": "", "category": "",
+                   "enabled": bool(getattr(self.config, "blocked_list_enabled", True))}
+        value = self._bg_cache("refilter", 120.0,
+                               lambda: refilter.info(self.data_dir, self.config), default)
+        return value if isinstance(value, dict) else default
 
     @property
     def components_rows(self) -> list[dict[str, Any]]:
-        """Строки менеджера компонентов (сеть не используется)."""
+        """Строки менеджера компонентов (версии читаются в фоне)."""
         from . import components
 
-        value = self._cached("components", 5.0,
-                             lambda: components.status(self.data_dir, self.config))
+        value = self._bg_cache("components", 120.0,
+                               lambda: components.status(self.data_dir, self.config), [])
         return value if isinstance(value, list) else []
 
     @property
@@ -749,7 +897,7 @@ class UiState:
         if self._demo_rates:
             return self._traffic_state
         now = time.monotonic()
-        if self._traffic_at and now - self._traffic_at < 2.0:
+        if self._traffic_at and now - self._traffic_at < 3.0:
             return self._traffic_state
         self._traffic_at = now
         if self._traffic_busy:
@@ -774,7 +922,7 @@ class UiState:
     @property
     def engine_running(self) -> bool:
         """Состояние движка с коротким кэшем: опрос идёт раз в секунду."""
-        return bool(self._cached("engine", 0.7, lambda: self.engine.running))
+        return bool(self._cached("engine", 1.5, lambda: self.engine.running))
 
     @property
     def incy_installed(self) -> bool:
@@ -786,7 +934,9 @@ class UiState:
 
     @property
     def incy_running(self) -> bool:
-        return bool(self._cached("incy", 2.0, lambda: self.incy.running))
+        """Проверка порта INCY бывает медленной (0.5–1 с) — считаем в фоне."""
+        return bool(self._bg_cache("incy_running", 2.0,
+                                   lambda: self.incy.running, False))
 
     @property
     def xray_running(self) -> bool:
@@ -809,7 +959,7 @@ class UiState:
 
     @property
     def vpn_port_open(self) -> bool:
-        return bool(self._cached("vpn_port", 2.0, self.incy.probe_port))
+        return bool(self._bg_cache("vpn_port", 20.0, getattr(self.incy, "port_open", self.incy.probe_port), False))
 
     @property
     def lan_password(self) -> str:
@@ -837,19 +987,57 @@ class UiState:
     def ipv6_state(self) -> str:
         from . import ipv6
 
-        try:
-            adapter, bound = ipv6.status()
-        except Exception:  # noqa: BLE001
-            return "неизвестно"
-        if bound is None:
-            return "неизвестно"
-        return ("включён на " + adapter) if bound else ("выключен на " + adapter)
+        def produce() -> str:
+            try:
+                adapter, bound = ipv6.status()
+            except Exception:  # noqa: BLE001
+                return "неизвестно"
+            if bound is None:
+                return "неизвестно"
+            return ("включён на " + adapter) if bound else ("выключен на " + adapter)
+
+        return str(self._bg_cache("ipv6_state", 120.0, produce, "проверяется…"))
+
+    @property
+    def system_dns_state(self) -> tuple[bool, str]:
+        """Системный DNS: (работает, текст) — проверка резолва в фоне."""
+        from . import netinfo
+
+        return self._bg_cache("system_dns", 120.0, netinfo.system_dns,
+                              (True, "проверяется…"))
+
+    @property
+    def dns_verdict_text(self) -> str:
+        from . import netinfo
+
+        return str(self._bg_cache(
+            "dns_verdict", 120.0,
+            lambda: netinfo.dns_verdict(str(self.doh_state)), "не проверялось"))
+
+    @property
+    def ipv6_verdict_text(self) -> str:
+        from . import netinfo
+
+        def produce() -> str:
+            try:
+                vpn = bool(getattr(getattr(self, "incy", None), "running", False))
+            except Exception:  # noqa: BLE001
+                vpn = False
+            return netinfo.ipv6_verdict(vpn)
+
+        return str(self._bg_cache("ipv6_verdict", 120.0, produce, "не проверялось"))
+
+    @property
+    def browser_probe_ok(self) -> bool:
+        from . import browserprobe
+
+        return bool(self._bg_cache("browser_probe", 120.0, browserprobe.ok, False))
 
     @property
     def doh_state(self) -> str:
         from . import zapret_tools
 
-        return self._cached("doh", 120.0, zapret_tools.doh_state) or "неизвестно"
+        return str(self._bg_cache("doh", 600.0, zapret_tools.doh_state, "неизвестно"))
 
     @property
     def fingerprint(self) -> str:
@@ -953,6 +1141,7 @@ class UiState:
 
     def on_startup(self) -> None:
         self.refresh_presets()
+        self.warm_caches()
         """После открытия окна: свёрнутый старт, обход при старте, версия zapret."""
         if self.config.start_minimized and self.window is not None:
             self.window.hide()
@@ -979,17 +1168,43 @@ class UiState:
         if getattr(self, "_shutdown_done", False):
             return
         self._shutdown_done = True
+        self._shutting_down = True
+        # TUN поднимает маршрут по умолчанию: если не снять его при выходе,
+        # пользователь останется без сети. Снимаем до остановки VPN.
+        try:
+            from . import tun
+
+            if tun.status(self.data_dir).get("enabled"):
+                tun.stop(self.data_dir, journal=self.journal)
+                self.journal.info("Выход: TUN выключен")
+        except Exception as error:  # noqa: BLE001 - при выходе не мешаем
+            self.journal.warn(f"Выход: TUN не выключен: {error}")
         if force or self.config.stop_on_exit:
             for stoppable in (self.engine, self.incy, self.tg):
                 try:
                     stoppable.stop()
                 except Exception:  # noqa: BLE001,S112 - при выходе не мешаем
                     continue
+            try:
+                if self.xray.running:
+                    self.xray.stop()
+            except Exception:  # noqa: BLE001,S110 - при выходе не мешаем
+                pass
             self.journal.info("Выход: обход и VPN остановлены")
         if getattr(self.config, "browser_vpn_mode", browserproxy.MODE_OFF) != browserproxy.MODE_OFF:
             self.journal.info(browserproxy.disable(self.config.browser_vpn_backup))
             self.config.browser_vpn_backup = ""
             self.config.browser_vpn_mode = browserproxy.MODE_OFF
+        # Остановить незавершённый подбор и LAN-прокси: иначе поток сканера
+        # продолжит включать пресеты после закрытия окна.
+        try:
+            self.scanner.cancel()
+        except Exception as error:  # noqa: BLE001 - при выходе не мешаем
+            self.journal.warn(f"Выход: сканер не остановлен: {error}")
+        try:
+            self.lan.stop()
+        except Exception as error:  # noqa: BLE001 - при выходе не мешаем
+            self.journal.warn(f"Выход: LAN-прокси не остановлен: {error}")
         if self.tray is not None:
             self.tray.stop()
         if self.config.kill_switch and killswitch.active():
@@ -999,6 +1214,12 @@ class UiState:
         if manager is not None:
             manager.stop()
             self._hotkeys = None
+        try:
+            from . import updateguard
+
+            updateguard.mark_clean_exit()
+        except Exception:  # noqa: BLE001,S110 - отметка не критична
+            pass
         self.save()
 
     def periodic(self) -> None:
@@ -1071,10 +1292,13 @@ class UiState:
     def network_name(self) -> str:
         from . import behaviors
 
-        try:
-            return behaviors.network_name()
-        except Exception:  # noqa: BLE001
-            return "неизвестно"
+        def produce() -> str:
+            try:
+                return behaviors.network_name()
+            except Exception:  # noqa: BLE001
+                return "неизвестно"
+
+        return str(self._bg_cache("network_name", 60.0, produce, "неизвестно"))
 
     @property
     def tls_title(self) -> str:
@@ -1139,6 +1363,19 @@ class UiState:
         return self.ipset_state == "loaded"
 
     @property
+    def killswitch_active(self) -> bool:
+        from . import killswitch
+
+        return bool(self._bg_cache("killswitch", 30.0, killswitch.active, False))
+
+    @property
+    def autostart_target_text(self) -> str:
+        from . import behaviors
+
+        return str(self._bg_cache("autostart_target", 120.0,
+                                  behaviors.autostart_target, ""))
+
+    @property
     def autostart_enabled(self) -> bool:
         from . import behaviors
 
@@ -1162,7 +1399,8 @@ class UiState:
 
     @property
     def tg_running(self) -> bool:
-        return bool(self._cached("tg", 2.0, lambda: self.tg.running))
+        return bool(self._bg_cache("tg_running", 2.0,
+                                   lambda: self.tg.running, False))
 
     @property
     def tg_link(self) -> str:
@@ -1187,11 +1425,14 @@ class UiState:
     def conflicts_text(self) -> str:
         from . import conflicts
 
-        try:
-            found = conflicts.detect()
-        except Exception:  # noqa: BLE001
-            return "не проверялось"
-        return "; ".join(found) if found else "конфликтов не найдено"
+        def produce() -> str:
+            try:
+                found = conflicts.detect()
+            except Exception:  # noqa: BLE001
+                return "не проверялось"
+            return "; ".join(found) if found else "конфликтов не найдено"
+
+        return str(self._bg_cache("conflicts", 20.0, produce, "проверяется…"))
 
     def profile_on(self, profile_id: str) -> bool:
         profiles = getattr(self.config, "profiles", None) or {}
@@ -1279,10 +1520,23 @@ class Api:
     # --- отрисовка
     def render(self) -> dict[str, Any]:
         state = self.state
-        return {"html": _compose(state), "theme": state.theme, "screen": state.screen,
+        try:
+            html = _compose(state)
+        except Exception as error:  # noqa: BLE001 - окно не должно оставаться пустым
+            state.journal.error(f"Отрисовка экрана {state.screen}: {error}")
+            html = _error_page(state.screen, error)
+        return {"html": html, "theme": state.theme, "screen": state.screen,
                 "palette": state.palette_open}
 
     def tick(self) -> dict[str, Any]:
+        state = self.state
+        try:
+            return self._tick()
+        except Exception as error:  # noqa: BLE001 - тик не должен вешать окно
+            state.journal.error(f"Тик интерфейса: {error}")
+            return {"text": {"pillTitle": state.mode_text()}}
+
+    def _tick(self) -> dict[str, Any]:
         state = self.state
         state.periodic()
         if state.tray is not None:
@@ -1294,8 +1548,20 @@ class Api:
             },
             "bg": {"pillDot": k.c(k.AMBER) if state.scan.running else (
                 k.c(k.GREEN) if state.engine.running else (
-                    k.c(k.BLUE) if state.incy.running else k.c(k.TEXT_MUTE)))},
+                    k.c(k.BLUE) if state.incy_running else k.c(k.TEXT_MUTE)))},
         }
+        widths: dict[str, str] = {}
+        for name in ("update", "check", "components", "xray", "refilter"):
+            job = state.job(name)
+            if not job:
+                continue
+            snap["text"][f"job_{name}"] = state.job_line(name)
+            widths[f"job_{name}Bar"] = f"{state.job_percent(name)}%"
+        if widths:
+            snap["width"] = widths
+        if getattr(state, "_cache_dirty", False):
+            state._cache_dirty = False
+            snap["render"] = True
         if state.screen == "home":
             snap.update(_home_snapshot(state))
             if state.scan.revision != self._scan_rev or state.checks.revision != self._checks_rev:
@@ -1342,31 +1608,50 @@ class Api:
     def act_xray_add(self) -> dict[str, Any]:
         from . import xray
 
-        raw = str(getattr(self.state.config, "xray_link_input", "") or "").strip()
+        state = self.state
+        raw = str(getattr(state.config, "xray_link_input", "") or "").strip()
         if not raw:
             return self._render()
-        if raw.startswith("http"):
-            servers, error = xray.fetch_subscription(raw)
+
+        def apply(servers: list[dict], error: str = "") -> dict[str, Any]:
             if error:
-                self.state.journal.warn("Xray: " + error)
+                return {"ok": False, "error": error}
+            added = 0
+            for server in servers:
+                link = str(server.get("link") or "")
+                if not link:
+                    continue
+                if not any(str(item.get("link") or "") == link
+                           for item in state.config.servers):
+                    state.config.servers.append(server)
+                    added += 1
+            if added:
+                state.config.xray_server = str(servers[0].get("name") or "")
+            state.config.xray_link_input = ""
+            state.save()
+            if not added:
+                return {"ok": False, "error": "ссылка не распознана"}
+            return {"ok": True, "message": f"серверов: +{added}"}
+
+        if raw.startswith("http"):
+            # Подписка — это сеть: в фоне, чтобы окно не ждало ответа.
+            def worker(report) -> dict[str, Any]:
+                report(message="загружаю подписку…", percent=10)
+                servers, error = xray.fetch_subscription(raw)
+                return apply(servers, error)
+
+            if state.start_job("xray", "Импорт подписки Xray", worker):
+                return self._render()
+            state.journal.info("Импорт подписки уже идёт")
+            return self._render()
+
+        server = xray.parse_link(raw)
+        result = apply([server] if server else [],
+                       "" if server else "ссылка не распознана")
+        if result.get("ok"):
+            state.journal.info("Xray: " + str(result.get("message")))
         else:
-            server = xray.parse_link(raw)
-            servers = [server] if server else []
-            if not server:
-                self.state.journal.warn("Xray: ссылка не распознана")
-        added = 0
-        for server in servers:
-            link = str(server.get("link") or "")
-            if not link:
-                continue
-            if not any(str(item.get("link") or "") == link for item in self.state.config.servers):
-                self.state.config.servers.append(server)
-                added += 1
-        if added:
-            self.state.config.xray_server = str(servers[0].get("name") or "")
-            self.state.journal.info(f"Xray: добавлено серверов {added}")
-        self.state.config.xray_link_input = ""
-        self.state.save()
+            state.journal.warn("Xray: " + str(result.get("error")))
         return self._render()
 
     def act_xray_clear(self) -> dict[str, Any]:
@@ -1377,17 +1662,18 @@ class Api:
         return self._render()
 
     def act_xray_download(self) -> dict[str, Any]:
-        self.state.journal.info("Xray: скачиваю ядро с GitHub…")
+        state = self.state
+        state.journal.info("Xray: скачиваю ядро с GitHub…")
 
-        def worker() -> None:
-            ok, result = self.state.xray.download()
-            if ok:
-                self.state.journal.info(f"Xray готов: {result}")
-                self.state.save()
-            else:
-                self.state.journal.error("Xray: " + result)
+        def worker(report) -> dict[str, Any]:
+            report(message="скачиваю Xray-core…", percent=10)
+            ok, result = state.xray.download()
+            if not ok:
+                return {"ok": False, "error": result}
+            state.save()
+            return {"ok": True, "message": result}
 
-        threading.Thread(target=worker, daemon=True).start()
+        state.start_job("xray", "Установка Xray-core", worker)
         return self._render()
 
     def act_xray_toggle(self) -> dict[str, Any]:
@@ -1403,49 +1689,70 @@ class Api:
     # --- компоненты, Re:filter и TUN
     def act_components_check(self) -> dict[str, Any]:
         from . import components
+        state = self.state
 
-        result = components.check_updates(self.state.data_dir, self.state.config,
-                                          force=True)
-        self.state._cache.pop("components", None)
-        if result.get("ok"):
-            rows = self.state.components_rows
+        def worker(report) -> dict[str, Any]:
+            report(message="проверяю версии компонентов…", percent=5)
+            result = components.check_updates(state.data_dir, state.config, force=True)
+            state._cache.pop("components", None)
+            if not result.get("ok"):
+                return {"ok": False,
+                        "error": str(result.get("error") or "нет связи")}
+            rows = components.status(state.data_dir, state.config)
             pending = [row for row in rows if row.get("update_available")]
-            self.state.journal.info(
-                "Компоненты: проверено, обновлений " + str(len(pending))
-                if pending else "Компоненты: всё актуально")
-        else:
-            self.state.journal.warn("Компоненты: " + str(result.get("error") or "нет связи"))
+            if pending:
+                names = ", ".join(str(row.get("title")) for row in pending[:3])
+                return {"ok": True, "message": f"обновления: {names}"}
+            return {"ok": True, "message": "всё актуально"}
+
+        if state.start_job("components", "Проверка компонентов", worker):
+            return self._render()
+        state.journal.info("Проверка компонентов уже идёт")
         return self._render()
 
     def act_component_install(self, component_id: str) -> dict[str, Any]:
         from . import components
 
         cid = str(component_id)
+        state = self.state
 
-        def worker() -> None:
-            result = components.install(self.state.data_dir, self.state.config, cid)
-            if result.get("ok"):
-                self.state.journal.info(f"Компонент {cid}: " + str(result.get("message") or "готово"))
-            else:
-                self.state.journal.warn(f"Компонент {cid}: " + str(result.get("message") or "ошибка"))
-            self.state._cache.pop("components", None)
+        def worker(report) -> dict[str, Any]:
+            def progress(percent: int, done: int, total: int) -> None:
+                report(percent=max(1, min(99, int(percent))),
+                       message=f"скачиваю {cid} · {done} из {max(1, total)} МБ")
 
-        threading.Thread(target=worker, daemon=True).start()
+            result = components.install(state.data_dir, state.config, cid,
+                                        progress=progress)
+            state._cache.pop("components", None)
+            if not result.get("ok"):
+                return {"ok": False,
+                        "error": str(result.get("message") or "не удалось")}
+            return {"ok": True, "message": str(result.get("message") or "готово")}
+
+        if state.start_job("components", f"Установка {cid}", worker):
+            return self._render()
+        state.journal.info("Установка компонента уже идёт")
         return self._render()
 
     def act_refilter_update(self) -> dict[str, Any]:
         from . import refilter
+        state = self.state
 
-        def worker() -> None:
-            result = refilter.update(self.state.data_dir)
-            if result.get("ok"):
-                self.state.journal.info(
-                    "Re:filter: доменов " + str(result.get("count") or 0))
-            else:
-                self.state.journal.warn("Re:filter: " + str(result.get("error") or "ошибка"))
-            self.state._cache.pop("refilter", None)
+        def worker(report) -> dict[str, Any]:
+            def progress(percent: int, done: int, total: int) -> None:
+                report(percent=max(1, min(99, int(percent))),
+                       message=f"скачиваю список · {done} из {max(1, total)} МБ")
 
-        threading.Thread(target=worker, daemon=True).start()
+            result = refilter.update(state.data_dir, progress=progress)
+            state._cache.pop("refilter", None)
+            if not result.get("ok"):
+                return {"ok": False, "error": str(result.get("error") or "не удалось")}
+            return {"ok": True,
+                    "message": "доменов: " + str(result.get("count") or 0)}
+
+        if state.start_job("refilter", "Обновление списка Re:filter", worker):
+            return self._render()
+        state.journal.info("Список Re:filter уже обновляется")
         return self._render()
 
     def act_refilter_toggle(self) -> dict[str, Any]:
@@ -1474,7 +1781,7 @@ class Api:
         if state.xray.running:
             socks_port = int(getattr(state.config, "xray_port", 10818) or 10818)
             server_host = str((state.xray._server() or {}).get("host") or "")
-        elif state.incy.running:
+        elif state.incy_running:
             socks_port = int(state.incy_port)
         if not socks_port:
             self.state.journal.warn("TUN: сначала подключите VPN (Xray или INCY)")
@@ -2383,43 +2690,72 @@ class Api:
         if not url:
             self.state.journal.warn("Автообновление: не задан адрес манифеста")
             return {}
-        folder_result = self._install_from_folder()
-        if folder_result is not None:
-            return folder_result
-        info = updateguard.check(url, self.state.version)
-        if info.error and info.error != "обновлений нет":
-            self.state.journal.warn("Автообновление: " + info.error)
-        elif updateguard.is_newer(info.latest, self.state.version):
-            self.state.journal.info(f"Доступна версия {info.latest}")
-        else:
-            self.state.journal.info(f"Установлена последняя версия {self.state.version}")
+
+        def worker(report) -> dict[str, Any]:
+            report(message="проверяю манифест…", percent=5)
+            info = updateguard.check(url, self.state.version)
+            if info.error and info.error != "обновлений нет":
+                return {"ok": False, "error": info.error}
+            if updateguard.is_newer(info.latest, self.state.version):
+                return {"ok": True, "message": f"доступна версия {info.latest}"}
+            return {"ok": True, "message": f"установлена последняя версия {self.state.version}"}
+
+        if self.state.start_job("check", "Проверка обновлений", worker):
+            return self._render()
+        self.state.journal.info("Проверка обновлений уже идёт")
         return self._render()
 
     def act_install_update(self) -> dict[str, Any]:
-        """Скачать обновление по манифесту и подготовить замену exe (как Updater.Install)."""
+        """Скачать обновление в фоне и подготовить замену exe (Updater.Install).
+
+        Скачивание десятков мегабайт синхронно держало мост pywebview и
+        выглядело как «программа зависла» — поэтому фоновая задача с прогрессом
+        (как в bypass-tray 2.0.6.2).
+        """
         from . import updateguard
 
         url = str(getattr(self.state.config, "update_manifest_url", "") or "")
         if not url:
             self.state.journal.warn("Автообновление: не задан адрес манифеста")
             return {}
-        info = updateguard.check(url, self.state.version)
-        if info.error and info.error != "обновлений нет":
-            self.state.journal.warn("Автообновление: " + info.error)
-            return {}
-        if not updateguard.is_newer(info.latest, self.state.version):
-            self.state.journal.info(f"Установлена последняя версия {self.state.version}")
-            return {}
-        target = str(Path(sys.executable).parent / "ZapretPython.exe")
-        ok, result = updateguard.install(info.url, target, info.sha256)
-        if not ok:
-            self.state.journal.error("Установка обновления: " + result)
+        window = self._window
+        state = self.state
+
+        def worker(report) -> dict[str, Any]:
+            if state._shutting_down:
+                return {"ok": False, "error": "приложение закрывается"}
+            report(message="проверяю обновление…", percent=1)
+            info = updateguard.check(url, state.version)
+            if info.error and info.error != "обновлений нет":
+                return {"ok": False, "error": info.error}
+            if not updateguard.is_newer(info.latest, state.version):
+                return {"ok": True, "message": f"установлена последняя версия {state.version}"}
+            target = str(Path(sys.executable).parent / "ZapretPython.exe")
+
+            def progress(percent: int, done: int, total: int) -> None:
+                message = "скачиваю обновление…"
+                if total:
+                    message = (f"скачиваю обновление · {done // 1048576} "
+                               f"из {max(1, total // 1048576)} МБ")
+                report(message=message, percent=max(1, min(99, int(percent))))
+
+            ok, result = updateguard.install(info.url, target, info.sha256,
+                                             progress=progress)
+            if not ok:
+                return {"ok": False, "error": result}
+            report(message=f"обновление {info.latest} скачано, перезапускаю…", percent=100)
+            # Скрипт замены ждёт выхода процесса: закрываем окно после ответа.
+            if window is not None:
+                try:
+                    window.destroy()
+                except Exception:  # noqa: BLE001, S110 - окно могло уже закрыться
+                    pass
+            return {"ok": True, "message": f"обновление {info.latest} скачано"}
+
+        if self.state.start_job("update", "Обновление программы", worker):
             return self._render()
-        self.state.journal.info(
-            f"Обновление {info.latest} скачано и проверено: программа закроется и перезапустится")
-        if self._window is not None:
-            self._window.destroy()
-        return {}
+        self.state.journal.info("Обновление уже идёт")
+        return self._render()
 
     # --- командная палитра (Ctrl+K)
     def act_show_palette(self) -> dict[str, Any]:
@@ -2749,7 +3085,7 @@ def _home_snapshot(state: UiState) -> dict[str, Any]:
         "text": text,
         "bg": {"pillDot": k.c(k.AMBER) if scan.running else (
             k.c(k.GREEN) if state.engine.running else (
-                k.c(k.BLUE) if state.incy.running else k.c(k.TEXT_MUTE)))},
+                k.c(k.BLUE) if state.incy_running else k.c(k.TEXT_MUTE)))},
         "width": {"scanBar": f"{scan.percent()}%"},
     }
     if scan.running:
@@ -2902,6 +3238,26 @@ def _install_crash_log(folder: Path):
     sys.excepthook = hook
     threading.excepthook = thread_hook
     return stream
+
+
+def _error_page(screen: str, error: Exception) -> str:
+    """Аварийная заглушка вместо пустого окна: что случилось и где смотреть."""
+    from . import webui_kit as kit
+
+    try:
+        detail = f"{type(error).__name__}: {error}"
+    except Exception:  # noqa: BLE001
+        detail = "неизвестная ошибка"
+    card = kit.card(
+        kit.card_head("Экран не отрисовался", screen, ""),
+        kit.muted("Проверка и настройки не потеряны — переключите экран или "
+                  "перезапустите программу. Подробности — в журнале."),
+        f'<div class="inline-note" style="margin-top:8px">{kit.esc(detail)}</div>',
+        kit.spaced(kit.actions(kit.button("Перезагрузить", primary=True,
+                                         a=kit.act("reload")),
+                              kit.button("Журнал", a=kit.act("nav", "journal"))), top=12),
+    )
+    return card
 
 
 def _compose(state: UiState) -> str:

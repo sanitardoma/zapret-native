@@ -277,6 +277,24 @@ def _interface(state) -> str:
 
 
 # ---------------------------------------------------------------- Программа
+def _job_line(state, name: str, empty: str = "") -> str:
+    line = state.job_line(name) if hasattr(state, "job_line") else ""
+    return line or empty
+
+
+def _job_field(label: str, *buttons: dict, names: tuple[str, ...] = (),
+               hint: str = "") -> str:
+    """Поле с кнопками и строками/полосами фоновых задач (data-k для тика)."""
+    controls = k.row(8, *[k.button(text, small=True, a=action)
+                          for text, action in zip(("Проверить", "Установить"), buttons)])
+    rows = []
+    for name in names:
+        rows.append(f'<div class="muted" data-k="job_{name}"></div>')
+        rows.append('<div class="progress"><div class="progress__bar" '
+                    f'data-k="job_{name}Bar" style="width:0%"></div></div>')
+    return k.field(label, k.col(6, controls, *rows), hint)
+
+
 def _program(state) -> str:
     parts = [
         _rows_field("", [k.kv("Версия", f"{state.version} · python-сборка")]),
@@ -286,6 +304,10 @@ def _program(state) -> str:
         _buttons(k.button("Запустить мастер заново", small=True,
                           a=k.act("wizard_reset")),
                  hint="Показать заново: папка zapret, драйвер, пресет"),
+        _job_field("Обновление программы",
+                   k.act("check_updates"), k.act("install_update"),
+                   "check", "update",
+                   hint="Проверка и скачивание идут в фоне — окно не ждёт сеть"),
         k.field("Автозапуск",
                 k.row(8, k.switch("Запускать при входе в Windows",
                                   on=bool(state.autostart_enabled),
@@ -521,6 +543,12 @@ def _components(state) -> str:
             8,
             k.button("Проверить обновления", small=True, a=k.act("components_check")),
         ), "Проверка идёт через GitHub: версии zapret, Xray, tg-ws-proxy, tun2socks и списка Re:filter"),
+        '<div class="muted" data-k="job_components"></div>',
+        '<div class="progress"><div class="progress__bar" data-k="job_componentsBar" '
+        'style="width:0%"></div></div>',
+        '<div class="muted" data-k="job_refilter"></div>',
+        '<div class="progress"><div class="progress__bar" data-k="job_refilterBar" '
+        'style="width:0%"></div></div>',
         list_rows,
         _field("Заблокированные сайты (Re:filter)",
                k.row(8, k.switch("Идти через VPN по списку Re:filter", on=refilter_on,

@@ -297,6 +297,8 @@ def _xray_card(state) -> str:
         field,
         k.toolbar(*buttons),
         f'<p class="inline-note" data-k="xrayState">{k.esc(state_text)}</p>',
+        '<div class="muted" data-k="job_xray"></div>',
+        '<div class="progress"><div class="progress__bar" data-k="job_xrayBar" style="width:0%"></div></div>',
         _xray_servers(state, names),
         cls="vpn-import")
 

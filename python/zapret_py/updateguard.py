@@ -60,28 +60,66 @@ def check(manifest_url: str, current_version: str, timeout: float = 8.0) -> Upda
     return info
 
 
-def download(url: str, target: str, expected_sha: str = "") -> tuple[bool, str]:
+def download(url: str, target: str, expected_sha: str = "",
+             progress=None) -> tuple[bool, str]:
+    """Скачать файл и проверить SHA-256.
+
+    ``progress(percent, done_bytes, total_bytes)`` вызывается по мере чтения:
+    обновление программы весит десятки мегабайт, и UI должен показывать ход.
+    Недокачанный файл удаляется: иначе следующий запуск увидит «готовое» .new.
+    """
+    destination = Path(target)
+    part = destination.with_name(destination.name + ".part")
+    digest = hashlib.sha256()
     try:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(request, timeout=120) as response:
-            payload = response.read()
+            total = int(response.headers.get("Content-Length") or 0)
+            done = 0
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with open(part, "wb") as stream:
+                while True:
+                    chunk = response.read(262144)
+                    if not chunk:
+                        break
+                    stream.write(chunk)
+                    digest.update(chunk)
+                    done += len(chunk)
+                    if progress is not None:
+                        percent = int(done * 100 / total) if total else 0
+                        try:
+                            progress(percent, done, total)
+                        except Exception:  # noqa: BLE001, S110 - прогресс не критичен
+                            pass
     except Exception as error:  # noqa: BLE001
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
         return False, str(error)
-    if expected_sha and hashlib.sha256(payload).hexdigest() != expected_sha.replace("sha256:", "").lower():
+    if expected_sha and digest.hexdigest() != expected_sha.replace("sha256:", "").lower():
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
         return False, "SHA-256 не совпал"
     try:
-        with open(target, "wb") as stream:
-            stream.write(payload)
+        part.replace(destination)
     except OSError as error:
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
         return False, str(error)
     return True, ""
 
 
-def stage_update(url: str, target_exe: str, expected_sha: str = "") -> tuple[bool, str]:
+def stage_update(url: str, target_exe: str, expected_sha: str = "",
+                 progress=None) -> tuple[bool, str]:
     """Скачать новый exe рядом и подготовить cmd-скрипт замены с перезапуском."""
     target = Path(target_exe)
     staged = target.with_suffix(target.suffix + ".new")
-    ok, error = download(url, str(staged), expected_sha)
+    ok, error = download(url, str(staged), expected_sha, progress=progress)
     if not ok:
         return False, error
     prepare_install(str(target), "")
@@ -100,13 +138,14 @@ def stage_update(url: str, target_exe: str, expected_sha: str = "") -> tuple[boo
     return True, str(script)
 
 
-def install(url: str, target_exe: str, expected_sha: str = "") -> tuple[bool, str]:
+def install(url: str, target_exe: str, expected_sha: str = "",
+            progress=None) -> tuple[bool, str]:
     """Скачать обновление, подготовить замену и запустить скрипт (Updater.Install).
 
     Скрипт ждёт выхода программы, заменяет exe и запускает новый. Вызывающий код
-    должен закрыть окно сразу после успеха.
+    должен закрыть окно сразу после успеха. ``progress`` — см. :func:`download`.
     """
-    ok, script = stage_update(url, target_exe, expected_sha)
+    ok, script = stage_update(url, target_exe, expected_sha, progress=progress)
     if not ok:
         return False, script
     try:
@@ -247,15 +286,27 @@ def confirm_update(target_exe: str | None = None) -> None:
         pass
 
 
+def mark_clean_exit(target_exe: str | None = None) -> None:
+    """Штатный выход: следующий запуск не считается частью crash-loop."""
+    target = Path(target_exe or sys.executable)
+    _write_json(target.parent / BOOT_HISTORY, {"times": [], "clean": True})
+
+
 def record_boot(target_exe: str | None = None) -> bool:
-    """Три запуска за 5 минут — вероятный crash-loop."""
+    """Три запуска за 5 минут без штатного выхода — вероятный crash-loop.
+
+    После чистого выхода история обнуляется: обычные перезапуски программы
+    (обновление, «Выход» → запуск) больше не включают Safe Mode.
+    """
     target = Path(target_exe or sys.executable)
     path = target.parent / BOOT_HISTORY
     now = time.time()
     data = _read_json(path)
     times = [float(item) for item in data.get("times", []) if now - float(item) < 300]
+    if data.get("clean"):
+        times = []
     times.append(now)
-    _write_json(path, {"times": times})
+    _write_json(path, {"times": times, "clean": False})
     return len(times) >= 3
 
 
@@ -266,4 +317,4 @@ def mark_healthy_later(target_exe: str | None = None, delay: float = 60.0) -> No
     _time.sleep(delay)
     confirm_update(target_exe)
     target = Path(target_exe or sys.executable)
-    _write_json(target.parent / BOOT_HISTORY, {"times": []})
+    _write_json(target.parent / BOOT_HISTORY, {"times": [], "clean": True})

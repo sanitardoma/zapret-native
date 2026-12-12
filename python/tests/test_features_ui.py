@@ -57,10 +57,21 @@ def test_tun_toggle_without_vpn_is_safe(tmp_path: Path) -> None:
 
 
 def test_components_check_offline(tmp_path: Path, monkeypatch) -> None:
+    """Проверка компонентов идёт задачей: окно не ждёт сеть."""
+    import time
+
     state = make_state(tmp_path)
     api = webui.Api(state)
     monkeypatch.setattr(components, "check_updates",
                         lambda *args, **kwargs: {"ok": False, "error": "нет сети"})
     result = api.call("components_check")
     assert result.get("render") is True
-    assert any("Компоненты" in text for _stamp, _level, text in state.journal_rows())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        job = state.job("components")
+        if job and job.get("done"):
+            break
+        time.sleep(0.02)
+    assert state.job("components")["done"] is True
+    assert any("Проверка компонентов" in text
+               for _stamp, _level, text in state.journal_rows())

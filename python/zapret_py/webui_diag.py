@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from . import behaviors, browserprobe, killswitch, netinfo
+from . import browserprobe
 from . import webui_kit as k
 
 # Склонения по правилам образца: 11–19 → many, иначе по последней цифре.
@@ -152,37 +152,34 @@ def build_diagnostics(state) -> str:
     add("info" if driver.upper() == "RUNNING" else "warn", "Драйвер WinDivert", driver,
         facts=(driver,) if driver else ())
 
-    dns_ok, system_dns_text = netinfo.system_dns()
+    # Проверки сети кэшируются в UiState и обновляются в фоне: экран
+    # открывается сразу, строки дозаполняются после ответа PowerShell.
+    dns_ok, system_dns_text = state.system_dns_state
     add("info" if dns_ok else "warn", "Системный DNS", system_dns_text)
 
-    dns_text = netinfo.dns_verdict(getattr(state, "doh_state", ""))
-    add("info" if "DoH включён" in dns_text else "warn", "DNS-утечка", dns_text)
+    dns_text = state.dns_verdict_text
+    pending = dns_text in ("не проверялось", "проверяется…")
+    add("info" if (pending or "DoH включён" in dns_text) else "warn", "DNS-утечка", dns_text)
 
-    ipv6_text = netinfo.ipv6_verdict(
-        bool(getattr(getattr(state, "incy", None), "running", False)))
+    ipv6_text = state.ipv6_verdict_text
     add("warn" if "мимо" in ipv6_text else "info", "IPv6-утечка", ipv6_text)
 
-    add("info" if browserprobe.ok() else "warn", "Проверка браузера",
+    add("info" if state.browser_probe_ok else "warn", "Проверка браузера",
         browserprobe.summary(), "Проверить браузер", k.act("browser_probe"))
 
     best = getattr(state.config, "best_presets", None) or {}
-    try:
-        from .behaviors import network_name
-
-        network = network_name()
-    except Exception:  # noqa: BLE001 - имя сети не критично
-        network = ""
+    network = state.network_name if state.network_name != "неизвестно" else ""
     if network and best.get(network):
         add("info", "Лучший пресет для сети «" + network + "»", best[network],
             "Применить", k.act("apply_best_preset"))
 
-    target = behaviors.autostart_target()
+    target = state.autostart_target_text
     if target:
         stale = not __import__("pathlib").Path(target.strip('" ')).exists()
         add("warn" if stale else "info", "Автозапуск", target,
             "Починить" if stale else "", k.act("autostart_repair") if stale else None)
 
-    if killswitch.active():
+    if state.killswitch_active:
         add("warn", "Kill switch", "активен — трафик заблокирован",
             "Снять блокировку", k.act("killswitch_off"))
     else:

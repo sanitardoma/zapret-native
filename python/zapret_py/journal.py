@@ -17,6 +17,10 @@ class Journal:
         self._lines: deque[tuple[str, str, str]] = deque(maxlen=limit)
         self._lock = threading.Lock()
         self._file_lock = threading.Lock()
+        # Счётчики за сеанс: их читают отчёт «плохо работает», диагностика
+        # и запись здоровья. Раньше их не было — тик падал раз в 10 минут.
+        self.warnings = 0
+        self.errors = 0
 
     def add(self, level: str, text: str) -> None:
         clean = str(text).replace("\r\n", " | ").replace("\n", " | ").replace("\r", " | ").strip()
@@ -25,6 +29,10 @@ class Journal:
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         with self._lock:
             self._lines.append((stamp, level, clean))
+            if level == "warn":
+                self.warnings += 1
+            elif level == "error":
+                self.errors += 1
         self._write(stamp, level, clean)
 
     def info(self, text: str) -> None:
@@ -35,6 +43,11 @@ class Journal:
 
     def error(self, text: str) -> None:
         self.add("error", text)
+
+    def counters(self) -> tuple[int, int]:
+        """(предупреждений, ошибок) за сеанс — без гонок с писателем."""
+        with self._lock:
+            return self.warnings, self.errors
 
     def snapshot(self, count: int | None = None) -> list[tuple[str, str, str]]:
         with self._lock:
@@ -48,6 +61,8 @@ class Journal:
         """Очистить журнал: буфер и файл (кнопка «Очистить» на экране «Журнал»)."""
         with self._lock:
             self._lines.clear()
+            self.warnings = 0
+            self.errors = 0
         if self.path is not None:
             with self._file_lock:
                 try:
