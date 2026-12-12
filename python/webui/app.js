@@ -6,6 +6,8 @@
 
   var app = document.getElementById("app");
 
+  var profileFilter = "all";
+
   function api() {
     return window.pywebview && window.pywebview.api ? window.pywebview.api : null;
   }
@@ -20,6 +22,7 @@
     var top = keepScroll ? scrollTop() : 0;
     document.documentElement.dataset.theme = doc.theme || "dark";
     app.innerHTML = doc.html;
+    if (document.querySelector("[data-filter]")) applyProfileFilter(profileFilter);
     var view = document.querySelector(".view");
     if (view) view.scrollTop = top;
     var input = document.getElementById("paletteInput");
@@ -119,6 +122,41 @@
       return [];
     }
   }
+
+  // Клиентский фильтр карточек профилей: раньше чипы с data-filter ничего не делали.
+  function applyProfileFilter(key) {
+    profileFilter = key || "all";
+    var chips = document.querySelectorAll("[data-filter]");
+    for (var i = 0; i < chips.length; i++) {
+      var active = chips[i].dataset.filter === key;
+      chips[i].setAttribute("aria-pressed", active ? "true" : "false");
+      chips[i].classList.toggle("is-active", active);
+    }
+    var cards = document.querySelectorAll("[data-card]");
+    var shown = 0;
+    for (var j = 0; j < cards.length; j++) {
+      var card = cards[j];
+      var kind = card.dataset.kind || "";
+      var vpn = card.dataset.vpn === "1";
+      // Ключи чипов латиницей, а вид карточки — по-русски.
+      var kinds = {video: "видео", voice: "голос", games: "игра"};
+      var visible = key === "all" || (kinds[key] && kind === kinds[key]) ||
+                    (key === "vpn" && vpn);
+      card.style.display = visible ? "" : "none";
+      if (visible) shown++;
+    }
+    var counter = document.getElementById("profiles-count");
+    if (counter && counter.dataset.total) {
+      counter.textContent = "показано " + shown + " из " + counter.dataset.total;
+    }
+  }
+
+  document.addEventListener("click", function (e) {
+    var chip = e.target && e.target.closest ? e.target.closest("[data-filter]") : null;
+    if (!chip) return;
+    e.preventDefault();
+    applyProfileFilter(chip.dataset.filter || "all");
+  });
 
   app.addEventListener("click", function (e) {
     var el = e.target.closest("[data-a]");

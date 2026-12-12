@@ -169,9 +169,12 @@ def _profile_card(state, profile) -> str:
                  a=k.act("cfg_profile", profile_id)),
         cls="profile-card__actions")
 
+    # data-kind/data-vpn нужны клиентским фильтрам: раньше чипы были мёртвыми.
+    vpn_filter = "1" if (needs_vpn or badge in ("нужен VPN", "прокси")) else "0"
     return k.el(head + status + note + about + details + actions,
                 cls="profile-card", tag="article",
-                extra=f'data-card="{k.esc(profile_id)}"')
+                extra=(f'data-card="{k.esc(profile_id)}" '
+                       f'data-kind="{k.esc(_kind(profile_id))}" data-vpn="{vpn_filter}"'))
 
 
 def build_profiles(state) -> str:
@@ -180,7 +183,8 @@ def build_profiles(state) -> str:
     enabled = sum(1 for item in PROFILES if state.profile_on(item[0]))
 
     top = k.toolbar(
-        f'<span class="inline-note" id="profiles-count">включено {enabled} из {total}</span>',
+        f'<span class="inline-note" id="profiles-count" data-total="{total}">'
+        f'включено {enabled} из {total}</span>',
         k.toolbar_spacer(),
         # «Сделать свой профиль» не рисуем: действия создания профиля нет.
         k.button("Сохранить профили", primary=True, a=k.act("save_profiles")),

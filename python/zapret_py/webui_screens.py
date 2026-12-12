@@ -86,11 +86,14 @@ def _map_node(key: str, icon_name: str, title: str, *, dot_kind: str, active: bo
 
 
 def _map_chip(key: str, label: str, *, active: bool, a: dict | None = None,
-              disabled: bool = False) -> str:
+              disabled: bool = False, hint: str = "") -> str:
     import json
 
     cls = f"map-chip map-chip--{key}" + (" is-active" if active else " is-muted")
-    extra = ' disabled' if disabled else ""
+    extra = ""
+    if disabled:
+        # Выключенная кнопка должна объяснять причину, иначе выглядит «мёртвой».
+        extra = ' disabled title="{}"'.format(k.esc(hint or "недоступно"))
     action = k.esc(a["a"]) if a else ""
     args = k.esc(json.dumps(a["args"] if a else [], ensure_ascii=False))
     return (f'<button class="{cls}" id="dash-chip-{key}" type="button" '
@@ -287,7 +290,9 @@ def _diagram(state) -> str:
         + '<div class="map-tun-panel">'
         + _map_chip("tun", "Выключить TUN" if tun.get("enabled") else "Включить TUN",
                     active=bool(tun.get("enabled")), a=k.act("tun_toggle"),
-                    disabled=not tun.get("available"))
+                    disabled=not tun.get("available"),
+                    hint=str(tun.get("reason") or "TUN недоступен: установите "
+                                                  "tun2socks в Настройки → Компоненты"))
         + '<span class="map-tun-panel__hint">TUN выключает zapret</span></div>'
         + _map_node("tun", "route", "TUN",
                     dot_kind="on" if tun.get("running") else "off",

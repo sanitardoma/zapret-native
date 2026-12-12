@@ -7,7 +7,7 @@ TUN-режим (tun2socks + wintun), Telegram-мост, список Re:filter, 
 [bypass-tray](https://github.com/Blazeeers/bypass-tray) (CSS и разметка, MIT)
 и **классический tkinter**.
 
-Версия: **4.7.0** · Python — основная версия; C# 4.7.0 в [`native/`](../native/) вторичная.
+Версия: **4.7.1** · Python — основная версия; C# 4.7.1 в [`native/`](../native/) вторичная.
 Правила переноса правок — в [PARITY.md](PARITY.md): сначала Python, потом C#.
 
 ![Web-интерфейс](docs/webui.png)
@@ -97,7 +97,7 @@ py -m zapret_py webui      # web (pywebview)
 
 Права администратора нужны только для `on`, `scan`, QUIC-блока и IPv6.
 
-Готовый exe: [preview-релиз v4.7.0](https://github.com/sanitardoma/zapret-native/releases/tag/v4.7.0)
+Готовый exe: [preview-релиз v4.7.1](https://github.com/sanitardoma/zapret-native/releases/tag/v4.7.1)
 (`ZapretPython.exe` + `SHA256SUMS-python.txt`; сборка — `python\build.ps1 -Exe`).
 
 ## Команды CLI
