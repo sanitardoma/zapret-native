@@ -80,3 +80,13 @@ def test_home_diagram_has_xray() -> None:
     html = webui._render_screen(state)
     assert "Xray" in html
     assert "VPN" in html
+
+def test_home_parity_schema() -> None:
+    from zapret_py import webui
+
+    state = webui._demo_state("home")
+    html = webui._render_screen(state)
+    assert "Схема подключения" in html
+    assert "Проверить всё" in html
+    assert "настройки правлены вручную" in html
+    assert "TUN" in html

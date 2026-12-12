@@ -142,85 +142,119 @@ def _build_health_card(state) -> str:
     return k.m(k.card(content, 18), bottom=14)
 
 
-def _build_diagram(state) -> str:
-    titles = k.el(
-        k.t("Схема подключения", 15, k.c(k.TEXT), weight="semibold", wrap=False)
-        + k.m(k.t("Видно, какой трафик куда идёт", 11.5, k.c(k.TEXT_MUTE), wrap=False), top=2),
-        css_=k.st(display="flex", flex_direction="column"),
+def _node_card(title: str, status: str, detail: str, active: bool, key: str) -> str:
+    color = k.c(k.GREEN) if active else k.c(k.TEXT_MUTE)
+    return k.el(
+        k.t(title, 13.5, k.c(k.TEXT), weight="semibold", wrap=False)
+        + k.m(k.t(status, 12, color, wrap=False), top=3)
+        + k.m(k.t(detail, 10.5, k.c(k.TEXT_MUTE), wrap=False, trim=True), top=2),
+        css_=k.st(width="230px", height="92px", border_radius="12px", background=k.c(k.RAISED),
+                  border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 14px",
+                  display="flex", flex_direction="column"),
+        k=key,
     )
-    width, height = 700, 316
-    canvas = k.canvas(width, height)
-    canvas = k.place(canvas, k.line_svg(width, height, (78, 150, 520, 150), k.c(k.BORDER_STRONG), 1.4,
-                                        True, k="lineDirect"), 0, 0)
-    canvas = k.place(canvas, k.t("прямой путь", 10.5, k.c(k.TEXT_MUTE), wrap=False), 300, 132)
-    canvas = k.place(canvas, k.line_svg(width, height, (78, 145, 240, 68), k.c(k.TEXT_MUTE), 1.6,
-                                        False, k="lineBypass"), 0, 0)
-    canvas = k.place(canvas, k.line_svg(width, height, (78, 160, 240, 242), k.c(k.TEXT_MUTE), 1.6,
-                                        False, k="lineVpn"), 0, 0)
-    canvas = k.place(canvas, k.line_svg(width, height, (460, 68, 520, 130), k.c(k.TEXT_MUTE), 1.6,
-                                        False, k="lineBypassOut"), 0, 0)
-    canvas = k.place(canvas, k.line_svg(width, height, (460, 242, 520, 196), k.c(k.TEXT_MUTE), 1.6,
-                                        False, k="lineVpnOut"), 0, 0)
+
+
+def _traffic_card(title: str, lines: list[str], button: bool = True) -> str:
+    body = k.t(title, 13, k.c(k.TEXT), weight="semibold", wrap=False)
+    for line in lines:
+        body += k.m(k.t(line, 10.5, k.c(k.TEXT_MUTE), wrap=True), top=3)
+    if button:
+        body += k.m(k.ghost("Проверить", a=k.act("run_checks", False)), top=8)
+    return k.el(body, css_=k.st(border_radius="12px", background=k.c(k.RAISED),
+                                border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 12px"))
+
+
+def _check_line(state, name: str) -> tuple[str, bool | None, str]:
+    for item in state.checks:
+        if str(item.get("name", "")).lower() == name.lower():
+            return ("работает" if item.get("ok") else "не работает",
+                    bool(item.get("ok")), f"{int(item.get('ms') or 0)} мс")
+    return ("не проверено", None, "")
+
+
+def _path_row(chip: str, node: str, traffic: str) -> str:
+    return k.m(k.el(chip + node + traffic, css_=k.st(
+        display="grid", grid_template_columns="150px 240px minmax(0,1fr)",
+        gap="12px", align_items="center")), bottom=10)
+
+
+def _build_diagram(state) -> str:
+    active_scenario = str(getattr(state.config, "scenario", "auto") or "auto").lower()
+    tabs = k.el("".join(
+        k.chip(title, key == active_scenario, a=k.act("apply_scenario", key))
+        for key, title, _hint in SCENARIOS
+    ), css_=k.st(display="flex", flex_direction="row", gap="8px", flex_wrap="wrap"))
 
     internet = k.el(
-        k.icon(k.ICON_GLOBE, 26, k.c(k.TEXT_DIM)),
-        css_=k.st(width="62px", height="62px", border_radius="31px", background=k.c(k.RAISED),
-                  border=f"1px solid {k.c(k.BORDER_STRONG)}", display="flex",
-                  align_items="center", justify_content="center"),
+        k.row(8, k.dot(k.c(k.GREEN), 8), k.t("Интернет", 13, k.c(k.TEXT), weight="semibold", wrap=False))
+        + k.m(k.t("маршрут по умолчанию", 10.5, k.c(k.TEXT_MUTE)), top=4)
+        + k.m(k.t("всё в порядке" if state.engine_running or state.vpn_running else "не подключено", 12,
+                  k.c(k.GREEN) if (state.engine_running or state.vpn_running) else k.c(k.TEXT_MUTE)), top=2),
+        css_=k.st(width="170px", border_radius="12px", background=k.c(k.RAISED),
+                  border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 12px"),
     )
-    canvas = k.place(canvas, internet, 14, 118)
-    canvas = k.place(canvas, k.t("Интернет", 12, k.c(k.TEXT_DIM), width=100, align="center", wrap=False),
-                     -4, 186)
 
-    bypass_state = k.t("выключен", 12, k.c(k.TEXT_MUTE), wrap=False, k="bypassState")
-    bypass_preset = k.t("", 10.5, k.c(k.TEXT_MUTE), wrap=False, trim=True, k="bypassPreset")
-    bypass = k.el(
-        k.t("Обход DPI", 13.5, k.c(k.TEXT), weight="semibold", wrap=False)
-        + k.m(bypass_state, top=3)
-        + k.m(bypass_preset, top=2),
-        css_=k.st(width="220px", height="92px", border_radius="12px", background=k.c(k.RAISED),
-                  border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 14px",
-                  display="flex", flex_direction="column"),
+    bypass_active = state.engine_running
+    direct_chip = k.chip("Прямой путь", not bypass_active and not state.vpn_running)
+    bypass_chip = k.chip("Выключить обход" if bypass_active else "Включить обход", False,
+                         a=k.act("toggle_bypass"), k="bypassChipText", box_k="bypassChip")
+    vpn_chip = k.chip("Отключить VPN" if state.vpn_running else "Подключить VPN", False,
+                      a=k.act("toggle_vpn"), k="vpnChipText", box_k="vpnChip")
+    tg_chip = k.chip("Выключить мост" if state.tg_running else "Включить мост", False,
+                     a=k.act("tg_toggle"))
+    tun_chip = k.chip("TUN недоступен", False)
+
+    yt_state, _yt_ok, yt_ms = _check_line(state, "YouTube")
+    dc_state, _dc_ok, dc_ms = _check_line(state, "Discord")
+    tg_state, _tg_ok, tg_ms = _check_line(state, "Telegram")
+
+    bypass_node = _node_card("Через обход DPI", "включён" if bypass_active else "выключен",
+                             f"пресет: {state.config.preset or 'не выбран'}", bypass_active, "bypassState")
+    vpn_node = _node_card("Через VPN", f"подключён · {state.vpn_provider}" if state.vpn_running else "отключён",
+                          f"SOCKS5 127.0.0.1:{state.vpn_port}", state.vpn_running, "vpnState")
+    tg_node = _node_card("tg-ws-proxy", f"порт 127.0.0.1:{state.tg_port}" if state.tg_running else "остановлен",
+                         "MTProto-мост для Telegram", state.tg_running, "tgState")
+    direct_node = _node_card("Напрямую", "без обхода", "трафик идёт как есть", False, "directState")
+    tun_node = _node_card("TUN", "не поддерживается", "нужен wintun + tun2socks", False, "tunState")
+
+    rows = (
+        _path_row(direct_chip, direct_node,
+                  _traffic_card("Остальные сайты", ["прямой путь", "без обхода и VPN"],
+                                button=False))
+        + _path_row(bypass_chip, bypass_node,
+                    _traffic_card("YouTube и Discord", [
+                        f"YouTube: {yt_state}" + (f" · {yt_ms}" if yt_ms else ""),
+                        f"Discord: {dc_state}" + (f" · {dc_ms}" if dc_ms else ""),
+                    ]))
+        + _path_row(vpn_chip, vpn_node,
+                    _traffic_card("Заблокированные сайты", [
+                        f"через {state.vpn_provider or 'VPN'}" if state.vpn_running else "VPN отключён",
+                        "игры с античитом — только TUN",
+                    ]))
+        + _path_row(tg_chip, tg_node,
+                    _traffic_card("Telegram", [
+                        f"{tg_state}" + (f" · {tg_ms}" if tg_ms else ""),
+                        "локальный MTProto-прокси",
+                    ]))
+        + _path_row(tun_chip, tun_node,
+                    _traffic_card("Игры с античитом", ["TUN пока не перенесён", "используйте INCY/Xray"], button=False))
     )
-    canvas = k.place(canvas, bypass, 240, 22)
-    canvas = k.place(canvas, k.chip("Включить обход", False, a=k.act("toggle_bypass"),
-                                    k="bypassChipText", box_k="bypassChip"), 240, 120)
 
-    vpn_active = bool(getattr(state, "vpn_running", state.incy_running))
-    provider = str(getattr(state, "vpn_provider", "") or "")
-    vpn_state_text = ("подключён · " + provider) if vpn_active else "отключён"
-    vpn_state = k.t(vpn_state_text, 12,
-                    k.c(k.BLUE) if vpn_active else k.c(k.TEXT_MUTE), wrap=False, k="vpnState")
-    vpn_port = k.t(
-        f"SOCKS5 127.0.0.1:{getattr(state, 'vpn_port', state.incy_port)}",
-        10.5, k.c(k.TEXT_MUTE), wrap=False, k="vpnPort")
-    vpn = k.el(
-        k.t("VPN", 13.5, k.c(k.TEXT), weight="semibold", wrap=False)
-        + k.m(vpn_state, top=3)
-        + k.m(vpn_port, top=2),
-        css_=k.st(width="220px", height="92px", border_radius="12px", background=k.c(k.RAISED),
-                  border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="10px 14px",
-                  display="flex", flex_direction="column"),
+    status = k.el(
+        k.t("настройки правлены вручную", 11, k.c(k.TEXT_MUTE), wrap=False)
+        + k.m(k.ghost("Проверить всё", a=k.act("run_checks", False)), left=10),
+        css_=k.st(display="flex", flex_direction="row", align_items="center"),
     )
-    canvas = k.place(canvas, vpn, 240, 196)
-    vpn_chip_text = "Отключить VPN" if vpn_active else "Подключить VPN"
-    canvas = k.place(canvas, k.chip(vpn_chip_text, False, a=k.act("toggle_vpn"),
-                                    k="vpnChipText", box_k="vpnChip"), 240, 294)
-    canvas = k.place(canvas, k.chip("Xray", False, a=k.act("xray_toggle"), k="xrayChip"), 400, 294)
-
-    services = k.el(
-        k.m(k.t("Трафик", 12, k.c(k.TEXT_MUTE), weight="semibold", wrap=False), bottom=8)
-        + _service_row("YouTube")
-        + _service_row("Discord")
-        + _service_row("Telegram")
-        + _service_row("Игры"),
-        css_=k.st(width="190px", height="168px", border_radius="12px", background=k.c(k.RAISED),
-                  border=f"1px solid {k.c(k.BORDER_STRONG)}", padding="12px 14px",
-                  display="flex", flex_direction="column"),
+    content = k.col(
+        0,
+        k.card_header("Схема подключения", "чип на линии переключает путь", None),
+        k.m(tabs, bottom=8),
+        k.m(status, bottom=10),
+        k.el(internet + k.m(k.small("Слева — интернет, справа — куда идёт трафик"), left=14),
+             css_=k.st(display="flex", flex_direction="row", align_items="center")),
+        k.m(k.el(rows, css_=k.st(display="flex", flex_direction="column")), top=8),
     )
-    canvas = k.place(canvas, services, 520, 78)
-
-    content = k.col(0, titles, k.spacer(10), canvas)
     return k.m(k.card(content, 18), bottom=14)
 
 
@@ -299,20 +333,11 @@ def _build_tips() -> str:
 
 
 def build_dashboard(state) -> str:
-    checks = _build_checks_card(state)
-    side = k.el(
-        k.m(_build_scenarios(state), bottom=14) + _build_tips(),
-        css_=k.st(display="flex", flex_direction="column", min_width="0"),
-    )
-    cards = k.el(checks + k.el("", css_=k.st()) + side, css_=k.st(
-        display="grid", grid_template_columns="minmax(0,1fr) 14px minmax(0,1fr)",
-        align_items="start",
-    ))
     return k.col(
         0,
-        _build_health_card(state),
         _build_diagram(state),
-        cards,
+        _build_health_card(state),
+        k.m(_build_checks_card(state), bottom=14),
         k.m(k.card(_build_scan_card(state), 18), top=14),
         k.m(k.card(_build_speed_card(state), 18), top=14),
     )
