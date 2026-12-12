@@ -223,12 +223,31 @@ class ConfigStore:
         self.path = Path(path)
         self._lock = threading.Lock()
 
+    @staticmethod
+    def _read_json(path: Path, attempts: int = 6) -> dict | None:
+        """Прочитать JSON с повторами: на Windows файл бывает занят заменой.
+
+        Возвращает ``None``, если файла нет или он так и не прочитался.
+        Раньше при редкой гонке load() тихо отдавал конфиг по умолчанию, и
+        приложение могло перезаписать пользовательские настройки.
+        """
+        if not path.exists():
+            return None
+        for attempt in range(attempts):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                time.sleep(0.02 * (attempt + 1))
+                continue
+            return data if isinstance(data, dict) else None
+        return None
+
     def load(self) -> Config:
-        if not self.path.exists():
-            return Config()
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        data = self._read_json(self.path)
+        if data is None:
+            # Резервная копия: пишется перед каждой заменой конфига.
+            data = self._read_json(self.path.with_suffix(".json.bak"), attempts=2)
+        if data is None:
             return Config()
         known = {field_name for field_name in Config.__dataclass_fields__}
         filtered = {key: value for key, value in data.items() if key in known}
@@ -254,7 +273,14 @@ class ConfigStore:
             except OSError:
                 pass
         temporary = self.path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-        temporary.write_text(json.dumps(config.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+        # Сбрасываем на диск до замены: иначе читатель может увидеть пустой файл.
+        with open(temporary, "w", encoding="utf-8", newline="") as stream:
+            stream.write(json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
+            stream.flush()
+            try:
+                os.fsync(stream.fileno())
+            except OSError:
+                pass
         for attempt in range(6):
             try:
                 os.replace(temporary, self.path)

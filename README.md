@@ -1,8 +1,8 @@
 # Запрет — обход блокировок DPI для Windows
 
 [![build](https://github.com/sanitardoma/zapret-native/actions/workflows/build.yml/badge.svg)](../../actions)
-[![version](https://img.shields.io/badge/version-4.6.0-2ea043)](../../releases)
-[![python](https://img.shields.io/badge/python-4.6.0%20web--UI-3776ab)](python/)
+[![version](https://img.shields.io/badge/version-4.6.1-2ea043)](../../releases)
+[![python](https://img.shields.io/badge/python-4.6.1%20web--UI-3776ab)](python/)
 [![platform](https://img.shields.io/badge/c%23-WPF-555)](native/)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4)](#требования)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -17,8 +17,8 @@
 (CSS и разметка, MIT): схема путей со скоростями по каждому маршруту, чипы сценариев,
 профили сервисов, аккордеоны настроек.
 
-- **[`python/`](python/)** — **основная версия 4.6.0**: web-UI (pywebview) и tkinter-GUI;
-- **[`native/`](native/)** — C#/WPF-версия 4.6.0 (вторичная: тот же номер, интерфейс WPF).
+- **[`python/`](python/)** — **основная версия 4.6.1**: web-UI (pywebview) и tkinter-GUI;
+- **[`native/`](native/)** — C#/WPF-версия 4.6.1 (вторичная: тот же номер, интерфейс WPF).
 
 Все релизы нумеруются единым `vX.Y.Z` и содержат `ZapretPython.exe` и
 `ZapretNative-X.Y.Z.zip`. Всё работает локально: без аккаунтов, облака и телеметрии.
@@ -95,7 +95,7 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 в корне репозитория.
 ## Две версии
 
-- **[`python/`](python/)** — **основная версия 4.6.0**: полный набор функций, web-UI и tkinter-GUI;
+- **[`python/`](python/)** — **основная версия 4.6.1**: полный набор функций, web-UI и tkinter-GUI;
   все релизы — единые `vX.Y.Z` с двумя артефактами.
 - **[`native/`](native/)** — C#/WPF-версия (вторичная): те же функции, поддерживается по мере переноса из Python.
   Подробности — [python/README.md](python/README.md).
@@ -122,7 +122,7 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 ## Быстрый старт (Python — основная версия)
 
 1. Скачайте `ZapretPython.exe` из [последнего python-релиза](../../releases)
-   (`v4.6.0`).
+   (`v4.6.1`).
 2. Запустите **от имени администратора** (нужен драйвер WinDivert).
 3. Мастер первого запуска: укажите папку zapret (или «Скачать zapret») → проверьте драйвер →
    «Готово».
@@ -131,7 +131,7 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 5. Для Telegram: **VPN → Telegram → «Скачать tg-ws-proxy» → «Включить мост» →
    «Открыть в Telegram»**.
 
-C#-версия (вторичная) запускается так же: `ZapretNative-4.6.0.zip` → `ZapretNative.exe`
+C#-версия (вторичная) запускается так же: `ZapretNative-4.6.1.zip` → `ZapretNative.exe`
 (UAC → «Да»), шаги мастера те же.
 
 ## Сборка из исходников
@@ -203,7 +203,7 @@ Python-версия: `%LOCALAPPDATA%\ZapretPy\config.json`, журнал ряд�
 запуске). Целостность проверяется по SHA-256:
 
 ```powershell
-Get-FileHash .\ZapretNative-4.6.0.zip -Algorithm SHA256
+Get-FileHash .\ZapretNative-4.6.1.zip -Algorithm SHA256
 # сверьте с dist/SHA256SUMS.txt или полем digest в релизе
 ```
 

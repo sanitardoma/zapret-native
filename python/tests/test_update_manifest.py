@@ -59,3 +59,20 @@ def test_update_command_no_updates_is_success(monkeypatch) -> None:
     monkeypatch.setattr(cli, "_build", lambda args: (None, Config(), None, None))
     monkeypatch.setattr("zapret_py.updateguard.check", lambda url, version: _Info())
     assert cli.command_update(types.SimpleNamespace(url="")) == 0
+
+
+def test_manifests_have_real_sha() -> None:
+    """Манифесты обновлений должны содержать SHA-256 артефактов, а не старый хеш.
+
+    Раньше version/url обновлялись, а sha256 оставался от прежнего релиза —
+    автообновление скачивало файл и падало на проверке «SHA-256 не совпал».
+    """
+    import json
+    import re
+    from pathlib import Path as _Path
+
+    root = _Path(__file__).resolve().parents[2]
+    for name in ("update-manifest.json", "update-manifest-python.json"):
+        data = json.loads((root / name).read_text(encoding="utf-8-sig"))
+        assert re.fullmatch(r"[0-9a-f]{64}", str(data.get("sha256") or "")), name
+        assert str(data.get("version")) in str(data.get("url")), name
