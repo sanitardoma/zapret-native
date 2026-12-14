@@ -143,6 +143,9 @@ def test_tun_running_makes_direct_inactive_and_explains_conflict() -> None:
 
 def test_blocked_tun_and_missing_bypass_show_reasons() -> None:
     state = _state(engine=types.SimpleNamespace(installed=False),
+                   vpn_info={"running": True, "provider": "VPN", "kind": "socks5",
+                             "host": "127.0.0.1", "port": 1080, "source": "custom",
+                             "latency_ms": 0},
                    tun_block_reason="адрес VPN-сервера не определён")
     state.tun_info = {"running": False, "available": True, "enabled": False}
     routes = routeinfo.build_routes(state)
@@ -151,6 +154,12 @@ def test_blocked_tun_and_missing_bypass_show_reasons() -> None:
     assert zapret.action and zapret.action["a"] == "go_settings"
     tun = _by_key(routes, "tun")
     assert tun.tone == "warn" and "не определён" in tun.detail
+    # Без подключённого VPN такой блокировщик — не ошибка, а обычное «выключено».
+    without_vpn = _state(tun_block_reason="сначала подключите VPN-клиент")
+    without_vpn.tun_info = {"running": False, "available": True, "enabled": False}
+    tun = _by_key(routeinfo.build_routes(without_vpn), "tun")
+    assert tun.tone == "off"
+    assert routeinfo.verdict(routeinfo.build_routes(without_vpn))[0] == "ok"
 
 
 def test_home_snapshot_updates_route_fields(tmp_path) -> None:

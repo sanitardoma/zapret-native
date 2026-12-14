@@ -1,6 +1,6 @@
 {
-  "version": "4.9.0",
-  "url": "https://github.com/sanitardoma/zapret-native/releases/download/v4.9.0/ZapretPython.exe",
-  "sha256": "fd5bdf76004c170fcf37095b21b61cbde8d91ceb11c27e9bea3be6a1dcd09627",
+  "version": "4.9.1",
+  "url": "https://github.com/sanitardoma/zapret-native/releases/download/v4.9.1/ZapretPython.exe",
+  "sha256": "ec745ed0271f388867d3ecdfa750fe442717a30f42e6f321f0f724f18045e949",
   "notes": "Python-сборка Запрета. Программа сверяет SHA-256 и заменяет exe с перезапуском."
 }

@@ -9,14 +9,17 @@ a full **TUN mode** (tun2socks + wintun), the
 and updates zapret, Xray, tg-ws-proxy, tun2socks and the list for you.
 
 The web UI follows [Blazeeers/bypass-tray](https://github.com/Blazeeers/bypass-tray)
-(CSS and markup, MIT): a route diagram with per-path speeds, scenario chips, service
-profiles and accordion settings.
+(CSS and markup, MIT): a route diagram with per-path speeds, latency and the
+**“Routes & obstacles”** panel (status, speed, ping, the reason for a failure and
+the action to fix it), scenario chips, service profiles, accordion settings and
+built-in help.
 
-- **[`python/`](python/)** — **primary version 4.9.0**: web UI (pywebview) and tkinter GUI.
-- **[`native/`](native/)** — C#/WPF version 4.7.2 (secondary; unchanged in 4.9.0 by request).
+- **[`python/`](python/)** — **primary version 4.9.1**: web UI (pywebview) and tkinter GUI.
+- **[`native/`](native/)** — C#/WPF version 4.7.2 (secondary; unchanged in 4.9.x by request).
 
-Every release is a single `vX.Y.Z` tag with `ZapretPython.exe` and
-`ZapretNative-X.Y.Z.zip`. Everything runs locally: no accounts, no cloud, no telemetry.
+Python releases 4.8+ (including the current 4.9.x) ship `ZapretPython.exe`;
+C#/WPF 4.7.2 remains the separate `ZapretNative-4.7.2.zip` in release `v4.7.2`.
+Everything runs locally: no accounts, no cloud, no telemetry.
 
 ![Home](screenshots/home.png)
 
@@ -35,6 +38,13 @@ Every release is a single `vX.Y.Z` tag with `ZapretPython.exe` and
   tun2socks and the Re:filter list; ~81k blocked domains with a home-screen counter.
 - **Per-path speeds** (KB/s) on the diagram: VPN from Xray stats, bypass from the winws
   process counters, "direct" as an interface-based estimate.
+- **Routes & obstacles** on Home: Direct, DPI bypass, VPN, Telegram and TUN with
+  active status, speed ↓/↑, ping, a plain-language obstacle, advice and an action.
+  Target cards show the failure cause; Xray shows TCP health of the selected server.
+- **Built-in help and tooltips**: “How to read the diagram”, health score, autoscan
+  and checks explained; instructions on Profiles, Settings, Diagnostics and Journal.
+- **Security and data**: DPAPI-encrypted secrets in `config.json` (`secret_box`),
+  redacted problem reports, pre-save config snapshots, idempotent config migrations 1→5.
 - **Telegram**: download (SHA-256 verified), start, capture the `tg://` link from the
   proxy config, open in Telegram, watchdog restart.
 - **Phone LAN proxy**: mandatory password (DPAPI), localhost-only by default.
@@ -45,7 +55,7 @@ Every release is a single `vX.Y.Z` tag with `ZapretPython.exe` and
 
 ## Quick start (Python — primary)
 
-1. Download `ZapretPython.exe` from [Releases](../../releases) (`v4.9.0`).
+1. Download `ZapretPython.exe` from [Releases](../../releases) (`v4.9.1`).
 2. Run it **as administrator** (WinDivert driver).
 3. First-run wizard: choose the zapret folder (or download it) → check the driver → done.
 4. Press **“Подобрать и включить”** (scan and enable) on Home.

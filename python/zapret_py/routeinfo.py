@@ -272,8 +272,12 @@ def build_routes(state) -> list[RouteInfo]:
             "Установите tun2socks и wintun в Настройки → Компоненты.", "",
         )
     elif block:
+        # Без подключённого VPN блокировка TUN — нормальное состояние, а не
+        # проблема соединения. Предупреждаем только когда пользователь уже в VPN.
+        tun_tone = "warn" if vpn_running else "off"
         tun_row = RouteInfo(
-            "tun", "TUN (полный туннель)", "route", False, "warn", "недоступен",
+            "tun", "TUN (полный туннель)", "route", False, tun_tone,
+            "недоступен" if vpn_running else "выключен",
             block, "—", "—",
             "TUN включайте только после подключения VPN с известным адресом сервера.",
         )
