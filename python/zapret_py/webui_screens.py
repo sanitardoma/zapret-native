@@ -33,8 +33,19 @@ def _check(state, name: str) -> tuple[str, bool | None, str]:
     for item in state.checks:
         if str(item.get("name", "")).lower() == name.lower():
             ok = bool(item.get("ok"))
-            return ("работает" if ok else "не работает", ok, f"{int(item.get('ms') or 0)} мс")
+            ms = int(item.get("ms") or 0)
+            # «0 мс» — это отсутствие замера, а не ответ; иначе провал цели
+            # показывался как «ответ 0 мс» вместо причины ошибки.
+            return ("работает" if ok else "не работает", ok, f"{ms} мс" if ms > 0 else "")
     return ("не проверено", None, "")
+
+
+def _check_cause(state, name: str) -> str:
+    """Причина провала конкретной цели — чтобы она была видна прямо на схеме."""
+    for item in state.checks:
+        if str(item.get("name", "")).lower() == name.lower() and not item.get("ok"):
+            return str(item.get("cause") or item.get("error") or "сеть")
+    return ""
 
 
 def _dot_kind(ok: bool | None) -> str:
@@ -53,9 +64,12 @@ def _map_dest(title: str, *, owner: str, status_word: str = "", tone: str = "",
     if detail:
         parts.append(f'<span class="map-dest__detail">{k.esc(detail)}</span>')
     if probe:
-        parts.append(f'<span class="map-dest__probe">'
-                     f'{k.button("Проверить", small=True, a=probe)}</span>')
-    attrs = f' data-dest="{k.esc(dest_id or title)}" data-owner="{k.esc(owner)}"'
+        probe_button = k.button("Проверить", small=True, a=probe,
+                                title="Проверить доступность цели и показать пинг")
+        parts.append(f'<span class="map-dest__probe">{probe_button}</span>')
+    tip = title + (f": {status_word}" if status_word else "") + (f" · {detail}" if detail else "")
+    attrs = (f' data-dest="{k.esc(dest_id or title)}" data-owner="{k.esc(owner)}"'
+             f' title="{k.esc(tip)}"')
     return f'<article class="map-dest"{attrs}>{"".join(parts)}</article>'
 
 
@@ -68,7 +82,7 @@ def _profile_dest(title: str, *, owner: str, badge: str = "", detail: str = "") 
 
 
 def _map_node(key: str, icon_name: str, title: str, *, dot_kind: str, active: bool,
-              muted: bool, body: str, profiles: str = "") -> str:
+              muted: bool, body: str, profiles: str = "", hint: str = "") -> str:
     cls = "map-node"
     if key in ("wan", "direct", "zapret", "vpn", "tgws", "tun"):
         cls += f" map-node--{key}"
@@ -77,7 +91,8 @@ def _map_node(key: str, icon_name: str, title: str, *, dot_kind: str, active: bo
     if muted:
         cls += " is-muted"
     profiles_html = f'<div class="map-node__profiles">{profiles}</div>' if profiles else ""
-    return (f'<article class="{cls}" id="dash-node-{key}">'
+    title_attr = f' title="{k.esc(hint)}"' if hint else ""
+    return (f'<article class="{cls}" id="dash-node-{key}"{title_attr}>'
             f'<div class="map-node__head">'
             f'<span class="map-node__icon">{k.icon(icon_name, "icon icon--sm")}</span>'
             f'<span class="map-node__title">{k.esc(title)}</span>'
@@ -90,14 +105,13 @@ def _map_chip(key: str, label: str, *, active: bool, a: dict | None = None,
     import json
 
     cls = f"map-chip map-chip--{key}" + (" is-active" if active else " is-muted")
-    extra = ""
-    if disabled:
-        # Выключенная кнопка должна объяснять причину, иначе выглядит «мёртвой».
-        extra = ' disabled title="{}"'.format(k.esc(hint or "недоступно"))
+    extra = " disabled" if disabled else ""
+    tip = hint or ("недоступно" if disabled else "")
+    title_attr = f' title="{k.esc(tip)}"' if tip else ""
     action = k.esc(a["a"]) if a else ""
     args = k.esc(json.dumps(a["args"] if a else [], ensure_ascii=False))
     return (f'<button class="{cls}" id="dash-chip-{key}" type="button" '
-            f'data-a="{action}" data-args="{args}"{extra}>'
+            f'data-a="{action}" data-args="{args}"{extra}{title_attr}>'
             f'<span class="map-chip__dot"></span>'
             f'<span class="map-chip__label">{k.esc(label)}</span></button>')
 
@@ -138,7 +152,8 @@ def _tun_chip(state, tun: dict) -> str:
         active=enabled, a=k.act("tun_toggle"),
         disabled=not tun.get("available") or (not enabled and bool(block)),
         hint=str(tun.get("reason") or block or
-                 "TUN недоступен: установите tun2socks в Настройки → Компоненты"),
+                 "TUN: полный туннель для всех приложений (tun2socks + wintun). "
+                 "Требует прав администратора и выключает обход DPI."),
     )
 
 
@@ -183,7 +198,8 @@ def _diagram(state) -> str:
     bypass = state.engine_running
     vpn = state.vpn_running
     tg = state.tg_running
-    direct_active = not bypass and not vpn
+    tun = state.tun_info
+    direct_active = not bypass and not vpn and not bool(tun.get("running"))
     preset = state.config.preset or ""
     presets_count = len(getattr(state.config, "presets", None) or [])
     samples = state.speed_samples()
@@ -193,6 +209,9 @@ def _diagram(state) -> str:
     yt_word, _yt_ok, yt_ms = _check(state, "YouTube")
     dc_word, _dc_ok, dc_ms = _check(state, "Discord")
     tg_word, tg_ok, _tg_ms = _check(state, "Telegram")
+    yt_cause = _check_cause(state, "YouTube")
+    dc_cause = _check_cause(state, "Discord")
+    tg_cause = _check_cause(state, "Telegram")
 
     if health.get("has_data"):
         score = int(health.get("score") or 0)
@@ -205,11 +224,11 @@ def _diagram(state) -> str:
     else:
         wan_main, wan_dot = "проверка не проходила", "off"
     wan_body = ('<div class="map-node__meta">маршрут по умолчанию</div>'
-                f'<div class="map-node__main">{k.esc(wan_main)}</div>' + _metrics(mbps))
+                f'<div class="map-node__main">{k.esc(wan_main)}</div>'
+                + _metrics(mbps, int(health.get("ping") or 0)))
 
     rates = state.traffic_rates
     refilter = state.refilter_info
-    tun = state.tun_info
     direct_body = ('<div class="map-node__meta">оценка</div>'
                    + _node_rate(rates.get("direct") or {}, key="rateDirect"))
     zapret_body = (f'<div class="map-node__main">пресетов: {presets_count}</div>'
@@ -219,8 +238,13 @@ def _diagram(state) -> str:
                                 key="rateZapret"))
     if state.scan.running:
         zapret_body += '<div class="map-node__meta">идёт подбор…</div>'
+    vpn_info = state.vpn_info if isinstance(state.vpn_info, dict) else {}
+    vpn_kind = str(vpn_info.get("kind") or "socks5").upper()
+    vpn_host = str(vpn_info.get("host") or "127.0.0.1")
+    vpn_port = vpn_info.get("port") or state.vpn_port
     vpn_body = (f'<div class="map-node__main">{k.esc("подключён" if vpn else "отключён")}</div>'
-                f'<div class="map-node__meta">SOCKS5 127.0.0.1:{state.vpn_port}</div>'
+                f'<div class="map-node__meta">{k.esc(vpn_kind)} {k.esc(vpn_host)}:'
+                f'{k.esc(str(vpn_port))}</div>'
                 f'<div class="map-node__meta">{k.esc(state.vpn_provider or "VPN")}</div>'
                 + _node_rate(rates.get("vpn") or {},
                              measured=bool((rates.get("vpn") or {}).get("available")),
@@ -254,19 +278,27 @@ def _diagram(state) -> str:
             f'<span class="map-profile__name">{k.esc(title)}</span></span>')
 
     dests: dict[str, list[str]] = {"direct": [], "zapret": [], "vpn": [], "tgws": []}
+    if tun.get("running"):
+        rest_status, rest_tone, rest_detail = "через TUN", "ok", "весь трафик в туннель"
+    elif direct_active:
+        rest_status, rest_tone, rest_detail = "доступно", "ok", "без обхода и VPN"
+    else:
+        rest_status, rest_tone, rest_detail = "напрямую", "", "если не задан другой путь"
     dests["direct"].append(_map_dest("Остальные сайты", owner="direct",
-                                     status_word="доступно" if direct_active else "напрямую",
-                                     tone="ok" if direct_active else "",
-                                     detail="без обхода и VPN"))
+                                     status_word=rest_status,
+                                     tone=rest_tone,
+                                     detail=rest_detail))
     dests["zapret"].append(_map_dest(
         "YouTube", owner="zapret", status_word=yt_word,
         tone="" if _yt_ok is None else ("ok" if _yt_ok else "fail"),
-        detail="" if not yt_ms else f"ответ {yt_ms}",
+        detail=(f"ответ {yt_ms}" if yt_ms else
+                (f"провал: {yt_cause}" if yt_cause else "")),
         probe=k.act("run_checks", True)))
     dests["zapret"].append(_map_dest(
         "Discord", owner="zapret", status_word=dc_word,
         tone="" if _dc_ok is None else ("ok" if _dc_ok else "fail"),
-        detail="" if not dc_ms else f"ответ {dc_ms}",
+        detail=(f"ответ {dc_ms}" if dc_ms else
+                (f"провал: {dc_cause}" if dc_cause else "")),
         probe=k.act("run_checks", True)))
     blocked_count = int(refilter.get("count") or 0)
     blocked_detail = (f"{blocked_count} доменов через VPN"
@@ -275,11 +307,13 @@ def _diagram(state) -> str:
         "Заблокированные сайты", owner="vpn",
         status_word=("через VPN" if vpn else "VPN отключён"),
         tone="ok" if vpn else "", detail=blocked_detail, dest_id="blocked"))
+    tg_detail = (f"через tg-ws-proxy · порт {state.tg_port}" if tg else "локальный мост")
+    if tg_cause:
+        tg_detail += f" · провал: {tg_cause}"
     dests["tgws"].append(_map_dest(
         "Telegram", owner="tgws", status_word=tg_word,
         tone="" if tg_ok is None else ("ok" if tg_ok else "fail"),
-        detail=f"через tg-ws-proxy · порт {state.tg_port}" if tg else "локальный мост",
-        probe=k.act("tg_online")))
+        detail=tg_detail, probe=k.act("tg_online")))
     seen = {"YouTube", "Discord", "Telegram"}
     for owner in ("zapret", "vpn"):
         for profile_id, title, _text, badge, _needs_vpn, _default in PROFILES:
@@ -296,26 +330,44 @@ def _diagram(state) -> str:
                 f'{"".join(dests[owner])}</div>')
 
     branches = (
-        _map_chip("direct", "Прямой путь", active=direct_active, a=k.act("stop_all"))
+        _map_chip("direct", "Прямой путь", active=direct_active, a=k.act("stop_all"),
+                  hint="Прямой путь без обхода и VPN. Нажмите, чтобы отключить обход, "
+                       "VPN и TUN и пустить трафик напрямую через провайдера.")
         + _map_node("direct", "arrow", "Напрямую", dot_kind="on" if direct_active else "off",
-                    active=direct_active, muted=not direct_active, body=direct_body)
+                    active=direct_active, muted=not direct_active, body=direct_body,
+                    hint="Напрямую: трафик идёт к провайдеру без обхода и VPN. "
+                         "Скорость — оценка: вся сеть минус VPN.")
         + dests_html("direct")
         + _map_chip("zapret", "Выключить обход" if bypass else "Включить обход",
-                    active=bypass, a=k.act("toggle_bypass"))
+                    active=bypass, a=k.act("toggle_bypass"),
+                    hint="Обход DPI (zapret): локально снимает блокировки выбранных "
+                         "целей без VPN. Нажмите, чтобы включить или выключить.")
         + _map_node("zapret", "zap", "Через обход DPI", dot_kind="on" if bypass else "off",
                     active=bypass, muted=not bypass, body=zapret_body,
-                    profiles="".join(chip_rows["zapret"]))
+                    profiles="".join(chip_rows["zapret"]),
+                    hint="Обход DPI (zapret/winws2): локально снимает блокировки для "
+                         "выбранных целей без VPN. Чип на линии включает и выключает обход.")
         + dests_html("zapret")
         + _map_chip("vpn", "Отключить VPN" if vpn else "Подключить VPN",
-                    active=vpn, a=k.act("toggle_vpn"))
+                    active=vpn, a=k.act("toggle_vpn"),
+                    hint="VPN: подключить или отключить выбранный клиент "
+                         "(Xray, INCY или локальный SOCKS5/HTTP-прокси).")
         + _map_node("vpn", "lock", "Через VPN", dot_kind="on" if vpn else "off",
                     active=vpn, muted=not vpn, body=vpn_body,
-                    profiles="".join(chip_rows["vpn"]))
+                    profiles="".join(chip_rows["vpn"]),
+                    hint="VPN: локальный SOCKS5-прокси на 127.0.0.1. Через него идут "
+                         "приложения с настроенным прокси и серверы из сплита; скорость и "
+                         "задержка — по данным Xray/провайдера.")
         + dests_html("vpn")
         + _map_chip("tgws", "Выключить мост" if tg else "Включить мост",
-                    active=tg, a=k.act("tg_toggle"))
+                    active=tg, a=k.act("tg_toggle"),
+                    hint="Telegram-мост tg-ws-proxy: локальный MTProto-прокси для "
+                         "Telegram. Остальной трафик не меняет.")
         + _map_node("tgws", "send", "tg-ws-proxy", dot_kind="on" if tg else "off",
-                    active=tg, muted=not tg, body=tg_body)
+                    active=tg, muted=not tg, body=tg_body,
+                    hint="Telegram-мост tg-ws-proxy: локальный MTProto-прокси на "
+                         "127.0.0.1, который помогает Telegram при блокировках. "
+                         "Остальной трафик он не меняет.")
         + dests_html("tgws")
         + '<div class="map-tun-panel">'
         + _tun_chip(state, tun)
@@ -323,7 +375,9 @@ def _diagram(state) -> str:
         + _map_node("tun", "route", "TUN",
                     dot_kind="on" if tun.get("running") else "off",
                     active=bool(tun.get("running")), muted=not tun.get("enabled"),
-                    body=tun_body, profiles="".join(chip_rows["tun"]))
+                    body=tun_body, profiles="".join(chip_rows["tun"]),
+                    hint="TUN: весь трафик системы заворачивается в туннель tun2socks. "
+                         "Нужны права администратора; на время TUN обход DPI останавливается.")
     )
 
     mark = ""
@@ -338,13 +392,17 @@ def _diagram(state) -> str:
                            SCENARIOS[0])
     hint = f"Сценарий «{active_scenario[1]}»: {active_scenario[2]}."
     status_text = ("обход включён" if bypass else "обход выключен") + \
-                  (" · VPN подключён" if vpn else "") + (" · мост включён" if tg else "")
-    status_line = (f'<div class="map-status" id="dash-status">{k.dot("on" if bypass or vpn else "off")}'
+                  (" · VPN подключён" if vpn else "") + \
+                  (" · TUN включён" if tun.get("running") else "") + \
+                  (" · мост включён" if tg else "")
+    status_line = (f'<div class="map-status" id="dash-status">'
+                   f'{k.dot("on" if bypass or vpn or tg or tun.get("running") else "off")}'
                    f'<span class="map-status__text" data-k="pillTitle">{k.esc(status_text)}</span>'
                    f'<span class="map-status__time" data-k="pillSub"></span></div>')
 
     return k.card(
-        k.card_head("Схема подключения", "чип на линии переключает путь"),
+        k.card_head("Схема подключения",
+                    "чип на линии переключает путь · наведите на узел для пояснения"),
         f'<div class="map-scenarios">{_scenario_chips(state)}'
         f'<span class="map-scenarios__mark">{k.esc(mark)}</span>'
         f'{k.button("Проверить всё", small=True, a=k.act("run_checks", False))}</div>',
@@ -360,6 +418,86 @@ def _diagram(state) -> str:
         f'<div class="map-status-row">{status_line}'
         f'{k.button("Отключить всё", small=True, outline=True, a=k.act("stop_all"))}</div>',
         cls="map-card",
+    )
+
+
+def _home_help() -> str:
+    """Пояснение к схеме и метрикам: что это, зачем и как читать."""
+    body = (
+        '<ul class="help-list">'
+        '<li><b>Куда идёт трафик.</b> «Напрямую» — без обхода и VPN. «Обход DPI» — '
+        'локальный zapret/winws2 снимает блокировки выбранных целей. «VPN» — локальный '
+        'SOCKS5-прокси: через него идут приложения с прокси и серверы из сплита Re:filter. '
+        '«Telegram» — отдельный мост tg-ws-proxy. TUN заворачивает в туннель весь трафик '
+        'системы и на время работы останавливает обход DPI.</li>'
+        '<li><b>Как читать цвета.</b> Зелёная точка и сплошная линия — путь активен; '
+        'серая пунктирная — выключен; жёлтая — предупреждение; красная — ошибка.</li>'
+        '<li><b>Скорость.</b> ↓ — входящая, ↑ — исходящая. Для «Напрямую» это оценка '
+        '(вся сеть минус VPN), для обхода и VPN — данные счётчиков. «не измеряется» '
+        'означает, что счётчик сейчас недоступен, а не нулевую скорость.</li>'
+        '<li><b>Пинг.</b> Время ответа последних успешных проверок (медиана, мс). '
+        'У VPN дополнительно показывается TCP-задержка выбранного сервера.</li>'
+        '<li><b>Ошибки и препятствия.</b> В карточке «Маршруты и препятствия» красный '
+        'или жёлтый статус объясняет, что мешает, а кнопка рядом — что нажать. '
+        'После исправления нажмите «Проверить всё».</li>'
+        '<li><b>С чего начать.</b> Выберите сценарий или нажмите «Подобрать и включить»: '
+        'программа переберёт пресеты и включит лучший. «Проверить всё» покажет доступность '
+        'целей и пинг. Если не работает VPN — откройте раздел VPN и проверьте сервер.</li>'
+        '</ul>')
+    return k.accordion("Как читать схему и что делать", body,
+                       k_section="home-help")
+
+
+def _routes_card(state) -> str:
+    """Понятная таблица маршрутов: состояние, скорость, пинг, препятствие, действие."""
+    from . import routeinfo
+
+    routes = routeinfo.build_routes(state)
+    tone, verdict = routeinfo.verdict(routes)
+    tone_icon = {"ok": "check", "warn": "warn", "bad": "alert", "off": "info"}.get(tone, "info")
+    rows = []
+    for item in routes:
+        dotkind = {"ok": "on", "warn": "wait", "bad": "bad", "off": "off"}.get(item.tone, "off")
+        action = ""
+        if item.action_label and item.action:
+            action = k.button(
+                item.action_label, small=True, a=item.action,
+                title=f"{item.action_label}: {item.advice or item.detail}",
+            )
+        rows.append(
+            f'<article class="route-row route-row--{item.tone}'
+            f'{" route-row--active" if item.active else ""}" data-route="{item.key}">'
+            f'<div class="route-row__head">'
+            f'<span class="route-row__icon">{k.icon(item.icon, "icon icon--sm")}</span>'
+            f'<span class="route-row__title">{k.esc(item.title)}</span>'
+            f'{k.dot(dotkind)}'
+            f'<span class="route-row__status" data-k="route_{item.key}_status">'
+            f'{k.esc(item.status)}</span></div>'
+            f'<div class="route-row__detail" data-k="route_{item.key}_detail">'
+            f'{k.esc(item.detail)}</div>'
+            f'<div class="route-row__metrics">'
+            f'<span class="route-metric"><span class="route-metric__label">скорость</span> '
+            f'<b data-k="route_{item.key}_speed">{k.esc(item.speed)}</b></span>'
+            f'<span class="route-metric"><span class="route-metric__label">пинг</span> '
+            f'<b data-k="route_{item.key}_ping">{k.esc(item.ping)}</b></span>'
+            f'{action}</div>'
+            f'<div class="route-row__advice" data-k="route_{item.key}_advice">'
+            f'{k.esc(item.advice)}</div>'
+            '</article>')
+    verdict_html = (
+        f'<div class="route-verdict route-verdict--{tone}">'
+        f'{k.icon(tone_icon, "icon icon--sm")}'
+        f'<span data-k="routeVerdict">{k.esc(verdict)}</span></div>')
+    return k.card(
+        k.card_head("Маршруты и препятствия",
+                    "куда идёт трафик, скорость, пинг · что мешает и что нажать"),
+        verdict_html,
+        f'<div class="route-list">{"".join(rows)}</div>',
+        '<div class="route-legend">'
+        f'{k.dot("on")} работает · {k.dot("wait")} предупреждение · '
+        f'{k.dot("bad")} ошибка · {k.dot("off")} выключено</div>',
+        _home_help(),
+        cls="routes-card",
     )
 
 
@@ -395,7 +533,20 @@ def _health_card(state) -> str:
         k.muted("Считается по последним проверкам, замеру скорости и стабильности пресета."),
     )
     return k.card(k.card_head("Здоровье соединения",
-                              "одна цифра: доступность, скорость, пинг и стабильность"), body)
+                              "одна цифра: доступность, скорость, пинг и стабильность"), body,
+                  k.accordion(
+                      "Что означает оценка и как её поднять", (
+                          '<ul class="help-list">'
+                          '<li>Оценка 0–100 складывается из доступности целей (60%), '
+                          'скорости (20%), пинга (10%) и стабильности пресета (10%).</li>'
+                          '<li>Низкая доступность — часть сайтов не открывается: проверьте '
+                          'ошибки в таблице ниже и попробуйте другой пресет или VPN.</li>'
+                          '<li>Низкая скорость — включите сторож скорости или проверьте '
+                          'другой сервер VPN/пресет.</li>'
+                          '<li>Высокий пинг или низкая стабильность — вероятны перегрузка '
+                          'канала или нестабильный сервер; выберите другой сервер.</li>'
+                          '<li>Оценка обновляется после «Проверить всё» и замеров скорости; '
+                          'простое открытие окна её не меняет.</li></ul>')))
 
 
 def _checks_card(state) -> str:
@@ -415,7 +566,19 @@ def _checks_card(state) -> str:
                               k.button("Проверить всё", primary=True, small=True,
                                        a=k.act("run_checks", False)))),
         f'<div data-k="resultsHint" class="muted">{k.esc(state.checks_hint())}</div>',
-        f'<div data-k="checksResults">{"".join(rows)}</div>')
+        f'<div data-k="checksResults">{"".join(rows)}</div>',
+        k.accordion("Что проверяется, что значат ошибки и как читать", (
+            '<ul class="help-list">'
+            '<li>Проверки идут напрямую, через обход DPI и VPN одновременно: так видно, '
+            'какой путь реально даёт доступ к YouTube, Discord, Google и Telegram.</li>'
+            '<li>«не работает» и причина: <b>таймаут</b> — пакеты не доходят (блокировка '
+            'или медленный путь), <b>сброс</b> — соединение разорвали, <b>DNS</b> — не '
+            'удалось определить адрес, <b>UDP</b> — проблема с голосом/QUIC.</li>'
+            '<li>Пинг в миллисекундах — время ответа успешных проверок; прочерк означает '
+            'нет данных. Низкий пинг лучше для игр и звонков.</li>'
+            '<li>Кнопка «Проверить всё» запускает полный набор, «Только Discord» — '
+            'быструю проверку одного сервиса. Результаты сохраняются в журнале.</li>'
+            '</ul>'), k_section="checks-help"))
 
 
 def _scan_card(state) -> str:
@@ -461,7 +624,20 @@ def _scan_card(state) -> str:
                            k="scanButtonText"), cancel),
     )
     return k.card(k.card_head("Подбор пресета",
-                              "включает пресеты по очереди и оставляет лучший"), body)
+                              "включает пресеты по очереди и оставляет лучший"), body,
+                  k.accordion("Как работает автоподбор и как им пользоваться", (
+                      '<ul class="help-list">'
+                      '<li>«Подобрать и включить» по очереди запускает кандидатов, делает '
+                      'несколько раундов и измеряет доступность целей, пинг и скорость. '
+                      'Побеждает пресет с лучшей суммой показателей и стабильностью.</li>'
+                      '<li>Первый прогон может занять несколько минут: это нормально. '
+                      'Кнопка «Остановить» прерывает подбор без применения результата.</li>'
+                      '<li>История подборов хранится по отпечатку сети (шлюз, DNS, MTU): '
+                      'на другой сети кандидаты ранжируются заново. Тренд показывает, '
+                      'не ухудшился ли любимый пресет со временем.</li>'
+                      '<li>Переключатель «Сначала подбор, потом включение» автоматически '
+                      'подбирает пресет при первом включении обхода.</li>'
+                      '</ul>'), k_section="scan-help"))
 
 
 def _speed_card(state) -> str:
@@ -490,6 +666,7 @@ def build_dashboard(state) -> str:
     return k.col(
         16,
         _diagram(state),
+        _routes_card(state),
         _health_card(state),
         _checks_card(state),
         _scan_card(state),

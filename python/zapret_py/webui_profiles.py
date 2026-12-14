@@ -213,12 +213,23 @@ def build_profiles(state) -> str:
         "Профиль — готовый набор правил для одного сервиса: как пускать его трафик "
         "и что включить.",
         legend)
+    profile_help = k.accordion("Что такое профиль и как им пользоваться", (
+        '<ul class="help-list">'
+        '<li>Включённый профиль добавляет сервис в схему маршрутов: программа направляет '
+        'его трафик через подходящий путь (напрямую, обход DPI, VPN или TUN).</li>'
+        '<li>Нажмите на карточку, чтобы включить или выключить профиль. «Включить '
+        'рекомендуемые» отмечает типовой набор, «Сохранить профили» применяет изменения.</li>'
+        '<li>Фильтры сверху помогают найти видео, голос, игры или профили, которым нужен '
+        'VPN. Бейдж на карточке показывает рекомендуемый путь, а не текущий статус.</li>'
+        '<li>Если сервис не открывается через обход DPI — включите VPN в разделе VPN и '
+        'выберите профиль с пометкой «через VPN». Для игр с античитом обычно нужен TUN.</li>'
+        '</ul>'), k_section="profiles-help")
 
     grid = k.el("".join(_profile_card(state, item) for item in PROFILES), cls="grid-cards")
     listing = k.el(grid, tag="section",
                    extra='id="profiles-list" aria-label="Профили сервисов"')
 
-    return top + filters + intro + listing
+    return top + filters + intro + profile_help + listing
 
 
 # ---------------------------------------------------------------- VPN
@@ -238,7 +249,11 @@ def _connect_card(state) -> str:
     hero = k.el(
         f'<span data-k="vpnPageConnectText">{"Отключить" if running else "Подключить"}</span>',
         cls="button button--hero " + ("button--outline" if running else "button--primary"),
-        tag="button", a=k.act("toggle_vpn"), k="vpnPageConnect", extra='type="button"')
+        tag="button", a=k.act("toggle_vpn"), k="vpnPageConnect", extra='type="button"',
+        title=("Отключить выбранный VPN-клиент и освободить локальный порт"
+               if running else
+               "Подключить выбранный VPN-клиент (Xray, INCY или локальный SOCKS5/HTTP) "
+               "и поднять системный прокси, если он включён в настройках"))
     actions = k.el(
         hero
         + k.button("Открыть клиент", outline=True, a=k.act("vpn_open_client"))

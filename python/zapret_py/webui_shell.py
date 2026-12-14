@@ -22,6 +22,15 @@ TITLES = {
     "settings": ("Настройки", "Соединение, обход, интерфейс, автозапуск"),
 }
 
+NAV_HINTS = {
+    "home": "Главная: схема маршрутов, скорость, пинг, проверки и подбор пресета",
+    "profiles": "Профили: готовые правила для игр, видео, голоса и VPN-сервисов",
+    "vpn": "VPN: серверы Xray, локальные SOCKS5/HTTP-клиенты, Telegram-мост",
+    "diagnostics": "Диагностика: что мешает, почему и что нажать",
+    "journal": "Журнал: что делала программа и какие были ошибки",
+    "settings": "Настройки: соединение, обход, компоненты, интерфейс",
+}
+
 
 def brand() -> str:
     return ('<a class="brand" data-a="nav" data-args=\'["home"]\'>'
@@ -31,7 +40,8 @@ def brand() -> str:
 
 def nav_item(key: str, title: str, icon_name: str, active: str) -> str:
     cls = "nav__item" + (" is-active" if key == active else "")
-    return (f'<a class="{cls}" data-a="nav" data-args=\'["{key}"]\'>'
+    hint = k.esc(NAV_HINTS.get(key, title))
+    return (f'<a class="{cls}" data-a="nav" data-args=\'["{key}"]\' title="{hint}">'
             f'{k.icon(icon_name, "nav__icon")}<span>{k.esc(k.tr(title))}</span></a>')
 
 
@@ -45,10 +55,12 @@ def sidebar(state, active: str) -> str:
 
 
 def topbar(state, active: str) -> str:
-    title, _subtitle = TITLES.get(active, TITLES["home"])
+    title, subtitle = TITLES.get(active, TITLES["home"])
     theme_icon = "sun" if state.theme == "light" else "moon"
     return (f'<header class="topbar">'
+            f'<div class="topbar__heading">'
             f'<h1 class="topbar__title">{k.esc(k.tr(title))}</h1>'
+            f'<div class="topbar__subtitle">{k.esc(k.tr(subtitle))}</div></div>'
             f'<div class="topbar__spacer"></div>'
             f'{k.icon_button(theme_icon, a=k.act("toggle_theme"), title=k.tr("Сменить тему"))}'
             f'{k.icon_button("power", a=k.act("exit"), title=k.tr("Выход"))}'

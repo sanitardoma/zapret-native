@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from . import __version__, browserpreset, browserprobe, browserproxy, killswitch, loc
@@ -464,13 +465,19 @@ class UiState:
         samples = self.speed_samples()
         speed = samples[0][0] if samples else 0.0
         ping = 0
+        live_checks = [item for item in self.checks if isinstance(item, dict)]
+        live_pings = sorted(int(item.get("ms") or 0) for item in live_checks
+                            if item.get("ok") and int(item.get("ms") or 0) > 0)
+        if live_pings:
+            ping = int(median(live_pings))
         history = getattr(self.config, "scan_history", None) or []
-        if history:
+        if not ping and history:
             ping = int(history[0].get("ping", 0) or 0)
         stability = float(getattr(self.config, "last_stability", 0.0) or 0.0)
         if stability <= 0 and history:
             stability = float(history[0].get("stability", 0.0) or 0.0)
-        has_data = ok > 0 or speed > 0
+        # Даже если все цели провалились, это данные (плохое здоровье), а не «нет данных».
+        has_data = bool(live_checks) or ok > 0 or speed > 0
         score = health_score(ok, total, speed, ping, stability)
         return {
             "score": score,
@@ -3879,6 +3886,19 @@ def _home_snapshot(state: UiState) -> dict[str, Any]:
     }
     if scan.best_text():
         text["scanBest"] = scan.best_text()
+    try:
+        from . import routeinfo
+
+        routes = routeinfo.build_routes(state)
+        for item in routes:
+            text[f"route_{item.key}_status"] = item.status
+            text[f"route_{item.key}_detail"] = item.detail
+            text[f"route_{item.key}_speed"] = item.speed
+            text[f"route_{item.key}_ping"] = item.ping
+            text[f"route_{item.key}_advice"] = item.advice
+        text["routeVerdict"] = routeinfo.verdict(routes)[1]
+    except Exception:  # noqa: BLE001,S110 - сводка не должна ломать тик
+        pass
     try:
         from . import traffic as traffic_module
 

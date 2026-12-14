@@ -85,3 +85,199 @@
   flex-direction: column;
   gap: 2px;
 }
+
+/* Главная: понятная сводка маршрутов, метрик и подсказок. */
+.topbar__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.topbar__subtitle {
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.routes-card .card__head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.route-verdict {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.route-verdict--ok {
+  border-left-color: var(--success);
+}
+
+.route-verdict--warn {
+  border-left-color: var(--warn);
+}
+
+.route-verdict--bad {
+  border-left-color: var(--error);
+}
+
+.route-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.route-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.route-row--ok {
+  border-left-color: var(--success);
+}
+
+.route-row--warn {
+  border-left-color: var(--warn);
+}
+
+.route-row--bad {
+  border-left-color: var(--error);
+}
+
+.route-row--off {
+  border-left-color: var(--border-strong);
+}
+
+.route-row__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.route-row__icon {
+  display: inline-flex;
+  color: var(--text-2);
+}
+
+.route-row__title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.route-row__status {
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  text-align: right;
+}
+
+.route-row__detail {
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  overflow-wrap: anywhere;
+}
+
+.route-row__metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 2px;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.route-metric {
+  white-space: nowrap;
+}
+
+.route-metric__label {
+  color: var(--text-muted);
+}
+
+.route-metric b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.route-row__metrics .button {
+  margin-left: auto;
+}
+
+.route-row__advice {
+  margin-top: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  overflow-wrap: anywhere;
+}
+
+.route-row__advice:empty {
+  display: none;
+}
+
+.route-row--warn .route-row__advice {
+  color: var(--warn);
+}
+
+.route-row--bad .route-row__advice {
+  color: var(--error);
+}
+
+.route-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.routes-card .accordion {
+  margin-top: 4px;
+}
+
+.help-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.help-list li::marker {
+  color: var(--accent);
+}
+
+.help-list b {
+  color: var(--text);
+}

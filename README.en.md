@@ -12,8 +12,8 @@ The web UI follows [Blazeeers/bypass-tray](https://github.com/Blazeeers/bypass-t
 (CSS and markup, MIT): a route diagram with per-path speeds, scenario chips, service
 profiles and accordion settings.
 
-- **[`python/`](python/)** — **primary version 4.8.0**: web UI (pywebview) and tkinter GUI.
-- **[`native/`](native/)** — C#/WPF version 4.7.2 (secondary; unchanged in 4.8.0 by request).
+- **[`python/`](python/)** — **primary version 4.9.0**: web UI (pywebview) and tkinter GUI.
+- **[`native/`](native/)** — C#/WPF version 4.7.2 (secondary; unchanged in 4.9.0 by request).
 
 Every release is a single `vX.Y.Z` tag with `ZapretPython.exe` and
 `ZapretNative-X.Y.Z.zip`. Everything runs locally: no accounts, no cloud, no telemetry.
@@ -45,7 +45,7 @@ Every release is a single `vX.Y.Z` tag with `ZapretPython.exe` and
 
 ## Quick start (Python — primary)
 
-1. Download `ZapretPython.exe` from [Releases](../../releases) (`v4.8.0`).
+1. Download `ZapretPython.exe` from [Releases](../../releases) (`v4.9.0`).
 2. Run it **as administrator** (WinDivert driver).
 3. First-run wizard: choose the zapret folder (or download it) → check the driver → done.
 4. Press **“Подобрать и включить”** (scan and enable) on Home.

@@ -2,7 +2,7 @@
 
 Две реализации с одинаковым набором функций:
 
-- **Python 4.8.0 — основная** (`python/`): web-UI (pywebview) и tkinter-GUI;
+- **Python 4.9.0 — основная** (`python/`): web-UI (pywebview) и tkinter-GUI;
 - **C#/WPF 4.7.2 — вторичная** (`native/`).
 
 Внутри — обход DPI на базе [zapret](https://github.com/Flowseal/zapret-discord-youtube)

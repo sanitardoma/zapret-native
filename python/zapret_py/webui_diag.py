@@ -274,6 +274,19 @@ def build_diagnostics(state) -> str:
         k.card_head("Состояние", "Проверки выполняются офлайн, без интернета"),
         _summary(errors_total, warnings_total))
 
+    help_card = k.accordion("Как читать диагностику и что делать", (
+        '<ul class="help-list">'
+        '<li>Строки с красным значком — ошибки, из-за которых функция не работает; '
+        'жёлтые — предупреждения, которые стоит исправить. Зелёные и синие — норма.</li>'
+        '<li>У каждой проблемы есть короткая причина и кнопка действия: например, '
+        '«Запустить от имени администратора», «Выбрать папку» или «Проверить».</li>'
+        '<li>Если сомневаетесь — нажмите «Собрать отчёт»: он сохранит настройки без '
+        'секретов, журнал и диагностику. Личные данные в отчёт не попадают.</li>'
+        '<li>Частые причины: нет прав администратора (не запустится WinDivert), не '
+        'указана папка zapret, нет пресета, VPN-клиент не слушает порт, занят порт '
+        'Xray или устарел список Re:filter.</li>'
+        '</ul>'), k_section="diagnostics-help")
+
     if rows:
         listing = k.el("".join(html for _tone, html in rows), cls="diag-list", tag="section",
                        css_=k.st(display="flex", flex_direction="column", gap="16px"))
@@ -297,7 +310,7 @@ def build_diagnostics(state) -> str:
             k.card_head("История подборов", "Последние автоматические переборы пресетов"),
             k.col(6, *lines))
 
-    return _flow(_toolbar(), summary_card, listing, note_card, history_card)
+    return _flow(_toolbar(), summary_card, help_card, listing, note_card, history_card)
 
 
 # ---------------------------------------------------------------- Журнал
@@ -357,4 +370,13 @@ def build_journal(state) -> str:
                 + '<span class="empty__title">Подходящих записей нет</span>'
                 '<span class="inline-note">Измените фильтр или очистите поиск.</span></div>')
     listing = k.el(body, cls="card card--flush", tag="section", k="journalList")
-    return _flow(toolbar, listing)
+    journal_help = k.accordion("Что такое журнал и как его использовать", (
+        '<ul class="help-list">'
+        '<li>Журнал хранит, что делала программа: включение и выключение обхода, '
+        'подбор пресетов, проверки, ошибки VPN/Xray и обновления компонентов.</li>'
+        '<li>Фильтр «Ошибки» и «Предупреждения» помогает быстро найти причину сбоя; '
+        'поиск ищет по тексту. «Открыть файл» показывает полный журнал в блокноте.</li>'
+        '<li>При обращении за помощью нажмите на Главной или в Диагностике «Собрать '
+        'отчёт» — туда входит последний журнал без паролей и секретов.</li>'
+        '</ul>'), k_section="journal-help")
+    return _flow(toolbar, journal_help, listing)
