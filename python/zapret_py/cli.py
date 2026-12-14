@@ -24,6 +24,12 @@ def _build(args: argparse.Namespace) -> tuple[ConfigStore, Config, Journal, Zapr
         config.scan_runs = max(1, min(3, args.runs))
     data_dir = store.path.parent
     journal = Journal(data_dir / "zapret-py.log")
+    if store.migrations:
+        try:
+            store.save(config)
+            journal.info("Конфиг мигрирован: " + "; ".join(store.migrations))
+        except OSError as error:
+            journal.warn("Конфиг мигрирован в памяти, но не сохранён: " + str(error))
     engine = ZapretEngine(config, journal, data_dir)
     return store, config, journal, engine
 

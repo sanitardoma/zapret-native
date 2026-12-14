@@ -255,6 +255,17 @@ def _auto_allowed(root) -> bool:
     return time.time() - last >= DOWNLOAD_INTERVAL
 
 
+def due_for_update(root, interval_hours: float = 24.0) -> bool:
+    """Пора ли обновлять список по расписанию (последняя попытка старше N часов)."""
+    state = _read_state(root)
+    try:
+        last = float(state.get("last_attempt") or 0)
+        interval = max(1.0, float(interval_hours or 24.0)) * 3600.0
+    except (TypeError, ValueError):
+        last, interval = 0.0, 24 * 3600.0
+    return time.time() - last >= interval
+
+
 # ---- установка и обновление ----------------------------------------------
 
 

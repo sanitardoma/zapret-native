@@ -260,6 +260,9 @@ def build_diagnostics(state) -> str:
         "есть строки (см. журнал)" if state.winws_output else "пока пусто",
         "Показать", k.act("show_winws_output"))
     add("info", "TUN", state.tun_text, "Настройки", k.act("go_settings"))
+    if hasattr(state, "refilter_status_text"):
+        add("info", "Re:filter", state.refilter_status_text(),
+            "Проверить", k.act("refilter_check"))
     add("info", "Обновление zapret", "Скачать последний релиз с GitHub и переключиться",
         "Обновить", k.act("update_zapret"))
     add("info", "Настройки", str(state.store.path), "Открыть файл", k.act("open_config"))

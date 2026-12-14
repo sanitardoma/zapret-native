@@ -6,7 +6,10 @@ import time
 import zipfile
 from pathlib import Path
 
-SECRET_MARKERS = ("password", "token", "secret", "backup")
+SECRET_MARKERS = (
+    "password", "token", "secret", "backup", "servers", "xray_link_input",
+    "xray_subscription_url", "tg_link", "vpn_args", "tg_args",
+)
 
 
 def redact_config(text: str) -> str:

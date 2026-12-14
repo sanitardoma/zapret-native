@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable
+from typing import Any
 
 
 def available() -> bool:
@@ -18,7 +19,7 @@ class Tray:
     def __init__(self, actions: dict[str, Callable[[], None]], lang: str = "ru"):
         self.actions = actions
         self.lang = lang
-        self._icon = None
+        self._icon: Any = None
 
     @staticmethod
     def _image():

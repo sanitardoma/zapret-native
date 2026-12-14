@@ -66,7 +66,10 @@ SYSTEM_CLIENTS = {"wireguard.exe": "WireGuard", "openvpn.exe": "OpenVPN",
                   "warp.exe": "WARP"}
 
 AF_INET = 2
-TCP_TABLE_OWNER_PID_LISTENER = 5
+TCP_TABLE_OWNER_PID_LISTENER = 3
+TCP_TABLE_OWNER_PID_ALL = 5
+MIB_TCP_STATE_LISTEN = 2
+MIB_TCP_STATE_ESTAB = 5
 
 
 class _MIB_TCPROW_OWNER_PID(ctypes.Structure):
@@ -75,32 +78,70 @@ class _MIB_TCPROW_OWNER_PID(ctypes.Structure):
                 ("dwRemotePort", wintypes.DWORD), ("dwOwningPid", wintypes.DWORD)]
 
 
-def _listening_ports() -> dict[int, int]:
-    """Порт → PID для TCP-слушателей (IPv4). Пусто, если WinAPI недоступен."""
+def _tcp_rows(table_class: int) -> list:
+    """Строки GetExtendedTcpTable (IPv4, владелец PID); [] если WinAPI недоступен."""
     try:
         iphlpapi = ctypes.windll.iphlpapi
         size = wintypes.DWORD(0)
         iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False, AF_INET,
-                                     TCP_TABLE_OWNER_PID_LISTENER, 0)
+                                     table_class, 0)
         if size.value <= 0:
-            return {}
+            return []
         buffer = ctypes.create_string_buffer(size.value)
         code = iphlpapi.GetExtendedTcpTable(buffer, ctypes.byref(size), False,
-                                            AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0)
+                                            AF_INET, table_class, 0)
         if code != 0:
-            return {}
+            return []
         count = ctypes.cast(buffer, ctypes.POINTER(wintypes.DWORD))[0]
         table = ctypes.cast(ctypes.addressof(buffer) + ctypes.sizeof(wintypes.DWORD),
                             ctypes.POINTER(_MIB_TCPROW_OWNER_PID))
-        ports: dict[int, int] = {}
-        for index in range(int(count)):
-            row = table[index]
-            port = struct.unpack("!H", struct.pack("!I", row.dwLocalPort)[2:])[0]
+        return [table[index] for index in range(int(count))]
+    except (OSError, AttributeError, ValueError):
+        return []
+
+
+def _listening_ports() -> dict[int, int]:
+    """Порт → PID для TCP-слушателей (IPv4). Пусто, если WinAPI недоступен."""
+    ports: dict[int, int] = {}
+    for row in _tcp_rows(TCP_TABLE_OWNER_PID_LISTENER):
+        try:
+            if int(row.dwState) != MIB_TCP_STATE_LISTEN:
+                continue
+            # dwLocalPort — порт в сетевом порядке в младших 16 битах DWORD.
+            # Раньше байты переставлялись дважды, и все порты читались
+            # перевёрнутыми (56892 → 15582), поэтому автоопределение VPN
+            # не находило ни одного реального прокси.
+            port = socket.ntohs(int(row.dwLocalPort) & 0xFFFF)
             if port:
                 ports[port] = int(row.dwOwningPid)
-        return ports
-    except (OSError, AttributeError, ValueError):
-        return {}
+        except (ValueError, OSError):
+            continue
+    return ports
+
+
+def remote_endpoints(pids, include_loopback: bool = False) -> list[str]:
+    """Удалённые IPv4-адреса ESTABLISHED-соединений процессов (анти-петля TUN)."""
+    wanted = {int(pid) for pid in (pids or []) if int(pid or 0) > 0}
+    if not wanted:
+        return []
+    result: list[str] = []
+    for row in _tcp_rows(TCP_TABLE_OWNER_PID_ALL):
+        try:
+            if int(row.dwState) != MIB_TCP_STATE_ESTAB:
+                continue
+            if int(row.dwOwningPid) not in wanted:
+                continue
+            raw = struct.pack("<I", int(row.dwRemoteAddr) & 0xFFFFFFFF)
+            ip = socket.inet_ntoa(raw)
+            if not include_loopback and (ip.startswith("127.") or ip == "0.0.0.0"):
+                continue
+            if ip == "0.0.0.0" or ip.startswith(("169.254.", "224.")):
+                continue
+            if ip not in result:
+                result.append(ip)
+        except (ValueError, OSError, struct.error):
+            continue
+    return result
 
 
 def probe_socks(host: str, port: int, timeout: float = 0.3) -> bool:

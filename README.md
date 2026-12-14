@@ -1,8 +1,8 @@
 # Запрет — обход блокировок DPI для Windows
 
 [![build](https://github.com/sanitardoma/zapret-native/actions/workflows/build.yml/badge.svg)](../../actions)
-[![version](https://img.shields.io/badge/version-4.7.2-2ea043)](../../releases)
-[![python](https://img.shields.io/badge/python-4.7.2%20web--UI-3776ab)](python/)
+[![python version](https://img.shields.io/badge/python-4.8.0-2ea043)](../../releases)
+[![python](https://img.shields.io/badge/python-4.8.0%20web--UI-3776ab)](python/)
 [![platform](https://img.shields.io/badge/c%23-WPF-555)](native/)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4)](#требования)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -18,8 +18,8 @@ NekoRay, Clash/Mihomo, sing-box, Hiddify, Shadowsocks, Outline), полный
 (CSS и разметка, MIT): схема путей со скоростями по каждому маршруту, чипы сценариев,
 профили сервисов, аккордеоны настроек.
 
-- **[`python/`](python/)** — **основная версия 4.7.2**: web-UI (pywebview) и tkinter-GUI;
-- **[`native/`](native/)** — C#/WPF-версия 4.7.2 (вторичная: тот же номер, интерфейс WPF).
+- **[`python/`](python/)** — **основная версия 4.8.0**: web-UI (pywebview) и tkinter-GUI;
+- **[`native/`](native/)** — C#/WPF-версия 4.7.2 (вторичная; в релизе 4.8.0 не менялась по указанию).
 
 Все релизы нумеруются единым `vX.Y.Z` и содержат `ZapretPython.exe` и
 `ZapretNative-X.Y.Z.zip`. Всё работает локально: без аккаунтов, облака и телеметрии.
@@ -98,8 +98,8 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 в корне репозитория.
 ## Две версии
 
-- **[`python/`](python/)** — **основная версия 4.7.2**: полный набор функций, web-UI и tkinter-GUI;
-  все релизы — единые `vX.Y.Z` с двумя артефактами.
+- **[`python/`](python/)** — **основная версия 4.8.0**: полный набор функций, web-UI и tkinter-GUI;
+  релиз `v4.8.0` содержит обновлённый `ZapretPython.exe`; C#-артефакт остаётся от 4.7.2.
 - **[`native/`](native/)** — C#/WPF-версия (вторичная): те же функции, поддерживается по мере переноса из Python.
   Подробности — [python/README.md](python/README.md).
 
@@ -125,7 +125,7 @@ https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest
 ## Быстрый старт (Python — основная версия)
 
 1. Скачайте `ZapretPython.exe` из [последнего python-релиза](../../releases)
-   (`v4.7.2`).
+   (`v4.8.0`).
 2. Запустите **от имени администратора** (нужен драйвер WinDivert).
 3. Мастер первого запуска: укажите папку zapret (или «Скачать zapret») → проверьте драйвер →
    «Готово».

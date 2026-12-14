@@ -1,4 +1,4 @@
-﻿"""INCY VPN: СЃС‚Р°С‚СѓСЃ, Р·Р°РїСѓСЃРє Рё РѕСЃС‚Р°РЅРѕРІРєР° РєР»РёРµРЅС‚Р° (РїРѕСЂС‚ IncyEngine РёР· Engine.cs)."""
+"""INCY VPN: СЃС‚Р°С‚СѓСЃ, Р·Р°РїСѓСЃРє Рё РѕСЃС‚Р°РЅРѕРІРєР° РєР»РёРµРЅС‚Р° (РїРѕСЂС‚ IncyEngine РёР· Engine.cs)."""
 from __future__ import annotations
 
 import os
@@ -88,8 +88,16 @@ class Incy:
                 except OSError:
                     pass
         self._process = None
+        exe_name = Path(self.exe).name
         for pid in self._processes():
-            terminate(pid)
+            terminate(pid, expected_names=(exe_name,))
+        # Кэш «порт слушает» больше не действителен: иначе start() в пределах
+        # PORT_TTL видит старое значение, считает VPN запущенным и ничего не делает.
+        self._port_at = 0.0
+        self._port_value = False
+        deadline = time.monotonic() + 3.0
+        while self._processes() and time.monotonic() < deadline:
+            time.sleep(0.05)
 
     def status(self) -> dict[str, object]:
         running = self.running
@@ -100,4 +108,3 @@ class Incy:
             "port_open": self.port_open(),
             "exe": self.exe,
         }
-

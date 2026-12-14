@@ -1,6 +1,8 @@
 """Kill switch: аварийная блокировка трафика, если обход не запустился (как в C#)."""
 from __future__ import annotations
 
+import subprocess
+
 BLOCK_RULE = "ZapretKillSwitchBlock"
 ALLOW_LAN = "ZapretKillSwitchAllowLan"
 ALLOW_LOOP = "ZapretKillSwitchAllowLoop"
@@ -24,7 +26,12 @@ def _text(result) -> str:
 def _netsh(*args: str) -> str:
     from .winproc import run_hidden
 
-    return _text(run_hidden(["netsh", "advfirewall", "firewall", *args], timeout=15))
+    try:
+        return _text(run_hidden(["netsh", "advfirewall", "firewall", *args], timeout=15))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # Нет netsh / таймаут: не выдаём текст ошибки за вывод правила
+        # (в нём есть имя правила, и active() ложно бы вернул True).
+        return ""
 
 
 def active() -> bool:

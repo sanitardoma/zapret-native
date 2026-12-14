@@ -239,7 +239,7 @@ def _cache_latest(root) -> dict:
 
 
 def _remember_latest(root, component_id: str, tag: str) -> None:
-    """Записать тег установленного компонента в кэш (для честного статуса)."""
+    """Запомнить установленный тег и последний известный тег компонента."""
     tag = str(tag or "").strip()
     if not tag:
         return
@@ -248,8 +248,20 @@ def _remember_latest(root, component_id: str, tag: str) -> None:
     latest = dict(latest) if isinstance(latest, dict) else {}
     latest[component_id] = tag
     cache["latest"] = latest
+    installed = cache.get("installed")
+    installed = dict(installed) if isinstance(installed, dict) else {}
+    installed[component_id] = tag
+    cache["installed"] = installed
     cache.setdefault("checked", 0.0)
     _write_cache(root, cache)
+
+
+def _installed_versions(root) -> dict:
+    """Теги, которые приложение само установило (components.json → installed)."""
+    installed = _read_cache(root).get("installed")
+    if not isinstance(installed, dict):
+        return {}
+    return {str(key): str(value or "") for key, value in installed.items()}
 
 
 # ---- GitHub ----------------------------------------------------------------
@@ -363,6 +375,8 @@ def _download(url: str, target: Path, progress=None) -> Path:
                         with contextlib.suppress(Exception):
                             progress(int(done * 100 / total),
                                      done // 1048576, total // 1048576)
+            if total and done != total:
+                raise OSError(f"загрузка оборвана: получено {done} из {total} байт")
         os.replace(part, target)
     except Exception:
         try:
@@ -414,6 +428,30 @@ def _write_bytes(target: Path, data: bytes) -> Path:
     return target
 
 
+def _write_bundle(directory: Path, payloads: dict[str, bytes], names) -> None:
+    """Заменить несколько файлов как один: при сбое вернуть уже заменённые."""
+    targets = {name: directory / name for name in names}
+    backups: dict[str, bytes | None] = {}
+    for name, target in targets.items():
+        backups[name] = target.read_bytes() if target.is_file() else None
+    written: list[str] = []
+    try:
+        for name in names:
+            _write_bytes(targets[name], payloads[name])
+            written.append(name)
+    except Exception:
+        for name in reversed(written):
+            previous = backups[name]
+            try:
+                if previous is None:
+                    targets[name].unlink(missing_ok=True)
+                else:
+                    _write_bytes(targets[name], previous)
+            except OSError:
+                pass
+        raise
+
+
 # ---- статус ----------------------------------------------------------------
 
 
@@ -423,7 +461,12 @@ def _item(component_id: str, *, installed: bool, version="", latest="",
     version_text = str(version or "")
     update = False
     if latest_text:
-        update = True if not installed else not same_tag(version_text, latest_text)
+        if not installed:
+            update = True
+        elif version_text and version_text != "установлен":
+            update = not same_tag(version_text, latest_text)
+        # Версия установленного компонента неизвестна — не выдумываем
+        # «доступно обновление»: сравнивать нечего.
     return {
         "id": component_id,
         "title": TITLES[component_id],
@@ -441,6 +484,15 @@ def _status_one(root: Path, cfg, component_id: str, latest: str) -> dict:
         installed = (directory / "winws2.exe").is_file()
         bats = len(list(directory.glob("*.bat"))) if directory.is_dir() else 0
         version = str(_cfg_value(cfg, "zapret_version", "") or "")
+        if installed and not version:
+            try:
+                from . import zapret_tools
+
+                version = zapret_tools.installed_version(str(directory))
+            except Exception:  # noqa: BLE001 - версия не критична для статуса
+                version = ""
+        if installed and not version:
+            version = _installed_versions(root).get(component_id, "")
         note = f"стратегий .bat: {bats}" if installed else "winws2.exe не найден"
         return _item(component_id, installed=installed, version=version,
                      latest=latest, note=note)
@@ -457,6 +509,8 @@ def _status_one(root: Path, cfg, component_id: str, latest: str) -> dict:
         exe = tgws_exe(root, cfg)
         installed = exe.is_file()
         version = str(_cfg_value(cfg, "tg_version", "") or "")
+        if installed and not version:
+            version = _installed_versions(root).get(component_id, "")
         if installed and not version:
             version = "установлен"
         note = exe.name if installed else "не установлен"
@@ -532,7 +586,9 @@ def check_updates(root, cfg=None, force: bool = False) -> dict:
             latest[component_id] = _latest_tag(repo)
         except Exception as exc:  # noqa: BLE001 - сеть: ошибка в отчёт
             errors[component_id] = f"{type(exc).__name__}: {exc}"[:300]
-    _write_cache(root, {"checked": now, "latest": latest})
+    cache = dict(cache)
+    cache.update({"checked": now, "latest": latest})
+    _write_cache(root, cache)
     return {"ok": not errors, "checked": now, "latest": latest,
             "errors": errors, "cached": False}
 
@@ -686,8 +742,7 @@ def _install_tun2socks(root: Path, progress=None) -> dict:
                 f"в архиве {name} нет wintun.dll, а скачать WinTun не удалось. "
                 f"Скачайте wintun.dll (wintun.net) и положите в {directory}"
             )
-    for file_name in TUN2SOCKS_FILES:
-        _write_bytes(directory / file_name, payloads[file_name])
+    _write_bundle(directory, payloads, TUN2SOCKS_FILES)
     _remember_latest(root, "tun2socks", asset["tag"])
     return {"ok": True, "message": f"tun2socks {asset['tag']} установлен",
             "path": str(directory / "tun2socks.exe"), "version": asset["tag"]}

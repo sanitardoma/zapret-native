@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
+import threading
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -91,6 +93,11 @@ def download(url: str, target: str, expected_sha: str = "",
                             progress(percent, done, total)
                         except Exception:  # noqa: BLE001, S110 - прогресс не критичен
                             pass
+            # read(amt) при раннем обрыве соединения возвращает b"" без
+            # исключения. Без сверки с Content-Length обрезанный exe считался
+            # успешно скачанным (а при пустом expected_sha ещё и «проверенным»).
+            if total and done != total:
+                raise OSError(f"загрузка оборвана: получено {done} из {total} байт")
     except Exception as error:  # noqa: BLE001
         try:
             part.unlink(missing_ok=True)
@@ -117,6 +124,8 @@ def download(url: str, target: str, expected_sha: str = "",
 def stage_update(url: str, target_exe: str, expected_sha: str = "",
                  progress=None) -> tuple[bool, str]:
     """Скачать новый exe рядом и подготовить cmd-скрипт замены с перезапуском."""
+    if not str(expected_sha or "").strip():
+        return False, "в манифесте не указан SHA-256 — обновление отклонено"
     target = Path(target_exe)
     staged = target.with_suffix(target.suffix + ".new")
     ok, error = download(url, str(staged), expected_sha, progress=progress)
@@ -128,6 +137,7 @@ def stage_update(url: str, target_exe: str, expected_sha: str = "",
         "@echo off\r\n"
         "ping 127.0.0.1 -n 4 >nul\r\n"
         f'move /y "{staged}" "{target}" >nul\r\n'
+        "if errorlevel 1 exit /b 1\r\n"
         f'start "" "{target}"\r\n'
         'del "%~f0"\r\n'
     )
@@ -161,6 +171,7 @@ APPLY_SCRIPT = (
     "@echo off\r\n"
     "ping 127.0.0.1 -n 4 >nul\r\n"
     'move /y "{staged}" "{target}" >nul\r\n'
+    "if errorlevel 1 exit /b 1\r\n"
     'start "" "{target}"\r\n'
     'del "%~f0"\r\n'
 )
@@ -209,33 +220,58 @@ BOOT_HISTORY = "boot-history.json"
 
 def _read_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
-def _write_json(path: Path, data: dict) -> None:
+def _write_json(path: Path, data: dict) -> bool:
+    """Атомарно записать JSON состояния (обрыв питания не оставит полфайла)."""
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(temporary, "w", encoding="utf-8", newline="") as stream:
+            stream.write(json.dumps(data, ensure_ascii=False))
+            stream.flush()
+            try:
+                os.fsync(stream.fileno())
+            except OSError:
+                pass
+        os.replace(temporary, path)
+        return True
     except OSError:
-        pass
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
 
 
-def prepare_install(target_exe: str, version: str = "") -> None:
+def _warn(log, message: str) -> None:
+    if log is not None:
+        try:
+            log(message)
+        except Exception:  # noqa: BLE001,S110 - журнал не должен мешать обновлению
+            pass
+
+
+def prepare_install(target_exe: str, version: str = "", log=None) -> None:
     """Перед заменой exe сохранить текущий как .old и записать маркер обновления."""
     target = Path(target_exe)
     old = target.with_name(target.name + ".old")
     try:
         if target.exists():
             shutil.copy2(target, old)
-    except OSError:
-        pass
-    _write_json(target.parent / UPDATE_STATE, {
+    except OSError as error:
+        _warn(log, f"Обновление: не удалось сохранить копию {old.name}: {error}")
+    if not _write_json(target.parent / UPDATE_STATE, {
         "version": version, "at": time.time(), "boots": 0, "previous": str(old),
-    })
+    }):
+        _warn(log, "Обновление: не удалось записать update-state.json — откат может не сработать")
 
 
-def recover_on_start(target_exe: str | None = None, launch: bool = True) -> str:
+def recover_on_start(target_exe: str | None = None, launch: bool = True, log=None) -> str:
     """Проверить маркер обновления: after 3 неудачных старта вернуть старый exe."""
     target = Path(target_exe or sys.executable)
     state = target.parent / UPDATE_STATE
@@ -243,8 +279,16 @@ def recover_on_start(target_exe: str | None = None, launch: bool = True) -> str:
         return "none"
     data = _read_json(state)
     if not data:
-        return "none"
-    data["boots"] = int(data.get("boots", 0)) + 1
+        old_candidate = target.with_name(target.name + ".old")
+        if not old_candidate.exists():
+            return "none"
+        # Маркер обновления повреждён, но старая версия есть: не считаем,
+        # что обновления не было — иначе откат был бы потерян навсегда.
+        data = {"boots": 2, "previous": str(old_candidate)}
+    try:
+        data["boots"] = int(data.get("boots", 0)) + 1
+    except (TypeError, ValueError):
+        data["boots"] = 1
     old = Path(str(data.get("previous", "")))
     if data["boots"] >= 3 and old.exists():
         script = target.parent / "rollback-update.cmd"
@@ -252,6 +296,7 @@ def recover_on_start(target_exe: str | None = None, launch: bool = True) -> str:
             "@echo off\r\n"
             "ping 127.0.0.1 -n 4 >nul\r\n"
             f'copy /y "{old}" "{target}" >nul\r\n'
+            "if errorlevel 1 exit /b 1\r\n"
             f'del "{state}" >nul\r\n'
             f'start "" "{target}"\r\n'
             f'del "{old}" >nul\r\n'
@@ -259,40 +304,44 @@ def recover_on_start(target_exe: str | None = None, launch: bool = True) -> str:
         )
         try:
             script.write_text(body, encoding="cp866", errors="replace")
-        except OSError:
+        except OSError as error:
+            _warn(log, f"Откат обновления: не удалось записать скрипт: {error}")
             return "pending"
         if launch:
             try:
                 from .winproc import popen_hidden
                 popen_hidden(["cmd", "/c", str(script)])
-            except OSError:
+            except OSError as error:
+                _warn(log, f"Откат обновления: не удалось запустить скрипт: {error}")
                 return "pending"
         return "rolled_back"
-    _write_json(state, data)
+    if not _write_json(state, data):
+        _warn(log, "Обновление: не удалось сохранить счётчик запусков update-state.json")
     return "pending"
 
 
-def confirm_update(target_exe: str | None = None) -> None:
+def confirm_update(target_exe: str | None = None, log=None) -> None:
     """Обновление признано удачным: убрать маркер и старый exe."""
     target = Path(target_exe or sys.executable)
     for name in (UPDATE_STATE,):
         try:
             (target.parent / name).unlink(missing_ok=True)
-        except OSError:
-            pass
+        except OSError as error:
+            _warn(log, f"Обновление: не удалось удалить {name}: {error}")
     try:
         target.with_name(target.name + ".old").unlink(missing_ok=True)
-    except OSError:
-        pass
+    except OSError as error:
+        _warn(log, f"Обновление: не удалось удалить старую копию: {error}")
 
 
-def mark_clean_exit(target_exe: str | None = None) -> None:
+def mark_clean_exit(target_exe: str | None = None, log=None) -> None:
     """Штатный выход: следующий запуск не считается частью crash-loop."""
     target = Path(target_exe or sys.executable)
-    _write_json(target.parent / BOOT_HISTORY, {"times": [], "clean": True})
+    if not _write_json(target.parent / BOOT_HISTORY, {"times": [], "clean": True}):
+        _warn(log, "Журнал запусков: не удалось отметить чистый выход")
 
 
-def record_boot(target_exe: str | None = None) -> bool:
+def record_boot(target_exe: str | None = None, log=None) -> bool:
     """Три запуска за 5 минут без штатного выхода — вероятный crash-loop.
 
     После чистого выхода история обнуляется: обычные перезапуски программы
@@ -302,19 +351,31 @@ def record_boot(target_exe: str | None = None) -> bool:
     path = target.parent / BOOT_HISTORY
     now = time.time()
     data = _read_json(path)
-    times = [float(item) for item in data.get("times", []) if now - float(item) < 300]
+    raw_times = data.get("times", [])
+    if not isinstance(raw_times, list):
+        raw_times = []
+    times: list[float] = []
+    for item in raw_times:
+        try:
+            value = float(item)
+        except (TypeError, ValueError):
+            continue
+        if now - value < 300:
+            times.append(value)
     if data.get("clean"):
         times = []
     times.append(now)
-    _write_json(path, {"times": times, "clean": False})
+    if not _write_json(path, {"times": times, "clean": False}):
+        _warn(log, "Журнал запусков: не удалось сохранить историю — crash-loop не отслеживается")
     return len(times) >= 3
 
 
-def mark_healthy_later(target_exe: str | None = None, delay: float = 60.0) -> None:
+def mark_healthy_later(target_exe: str | None = None, delay: float = 60.0, log=None) -> None:
     """Через минуту стабильной работы считать запуск удачным."""
     import time as _time
 
     _time.sleep(delay)
-    confirm_update(target_exe)
+    confirm_update(target_exe, log=log)
     target = Path(target_exe or sys.executable)
-    _write_json(target.parent / BOOT_HISTORY, {"times": [], "clean": True})
+    if not _write_json(target.parent / BOOT_HISTORY, {"times": [], "clean": True}):
+        _warn(log, "Журнал запусков: не удалось отметить успешный запуск")

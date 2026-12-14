@@ -331,7 +331,7 @@ def _program(state) -> str:
                  hint="Показать заново: папка zapret, драйвер, пресет"),
         _job_field("Обновление программы",
                    k.act("check_updates"), k.act("install_update"),
-                   "check", "update",
+                   names=("check", "update"),
                    hint="Проверка и скачивание идут в фоне — окно не ждёт сеть"),
         k.field("Автозапуск",
                 k.row(8, k.switch("Запускать при входе в Windows",
@@ -364,7 +364,7 @@ def _program(state) -> str:
             k.row(8, k.badge(label), _note(diff),
                   k.button("Вернуть", small=True, outline=True,
                            a=k.act("restore_snapshot", index)))
-            for index, (label, diff) in enumerate(snapshots[:5])
+            for index, (label, diff) in enumerate(snapshots[:10])
         ]
         parts.append(_rows_field("История настроек", rows,
                                  "Снимки config.json: видно отличия, можно вернуть"))
@@ -559,8 +559,7 @@ def _components(state) -> str:
     list_rows = "".join(_component_row(row) for row in rows)
     if not list_rows:
         list_rows = _note("Список компонентов пуст — нажмите «Проверить обновления».")
-    blocker = (f'{int(refilter.get("count") or 0)} доменов · '
-               f'{refilter.get("installed") and "файл на месте" or "файл не скачан"}')
+    blocker = state.refilter_status_text()
     tun_state = ("включён" if tun.get("running") else
                  "выключен" if tun.get("available") else "движок не установлен")
     return _flow(
@@ -578,6 +577,10 @@ def _components(state) -> str:
         _field("Заблокированные сайты (Re:filter)",
                k.row(8, k.switch("Идти через VPN по списку Re:filter", on=refilter_on,
                                  a=k.act("refilter_toggle")),
+                     k.switch("Автообновление по расписанию",
+                              on=bool(getattr(state.config, "refilter_auto_update", True)),
+                              a=k.act("cfg_bool", "refilter_auto_update")),
+                     k.button("Проверить список", small=True, a=k.act("refilter_check")),
                      k.button("Обновить список", small=True, a=k.act("refilter_update"))),
                hint=blocker),
         _field("TUN (полный туннель)",

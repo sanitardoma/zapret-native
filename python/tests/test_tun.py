@@ -96,11 +96,12 @@ def test_start_rolls_back_when_adapter_missing(tmp_path: Path, monkeypatch) -> N
     monkeypatch.setattr(tun, "_wait_adapter", lambda timeout=tun.ADAPTER_WAIT: False)
     monkeypatch.setattr(tun, "physical_gateway",
                         lambda: {"alias": "Wi-Fi", "gateway": "192.168.1.1"})
+    monkeypatch.setattr(tun, "resolve_host", lambda host: ["203.0.113.7"])
     monkeypatch.setattr(tun.winproc, "popen_hidden", lambda *a, **kw: FakeProcess())
     monkeypatch.setattr(tun, "_cleanup", lambda root, state: cleaned.append(dict(state)))
     monkeypatch.setattr(tun, "_adapter_exists", lambda: False)
 
-    result = tun.start(tmp_path, socks_port=10818, elevated=True)
+    result = tun.start(tmp_path, socks_port=10818, server_host="vpn.example", elevated=True)
     assert result["ok"] is False
     assert "адаптер" in result["message"]
     assert cleaned and cleaned[0]["pid"] == 777

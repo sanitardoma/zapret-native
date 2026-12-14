@@ -265,3 +265,76 @@ def test_home_diagram_markup(tmp_path: Path) -> None:
         assert f'id="dash-node-{key}"' in html, key
     for owner in ("direct", "zapret", "vpn", "tgws"):
         assert f'data-owner="{owner}"' in html, owner
+
+
+def test_scan_view_enables_best_and_keeps_previous_preset(tmp_path, monkeypatch) -> None:
+    from zapret_py import behaviors
+    from zapret_py import scanner as scanner_module
+
+    state = make_state(tmp_path)
+    state.config.preset = "old.bat"
+    state.config.presets = ["old.bat", "general.bat"]
+    results = [scanner_module.ScanResult(
+        preset="general.bat", ok=4, total=4, ping=50, mbps=10.0,
+        runs=2, stability=1.0, score=110_000.0,
+    )]
+
+    class _Scanner:
+        def __init__(self):
+            self.results = results
+            self.best = "general.bat"
+            self.error = ""
+            self.cancelled = False
+
+        def scan(self, progress=None):
+            return self.results
+
+        def cancel(self):
+            return None
+
+    state.scanner = _Scanner()
+    monkeypatch.setattr(behaviors, "network_name", lambda: "test-net")
+    calls: list[str] = []
+    real_start = state.start_preset
+
+    def spy(preset: str):
+        calls.append(preset)
+        return real_start(preset)
+
+    monkeypatch.setattr(state, "start_preset", spy)
+    view = state.scan
+    view.running = True
+    view._run()
+    # «Подобрать и включить» действительно запускает лучший пресет (как C#).
+    assert calls == ["general.bat"]
+    assert state.config.preset == "general.bat"
+    assert state.config.previous_preset == "old.bat"
+    assert state.config.last_scan_at > 0
+    assert view.best == "general.bat"
+    assert view.running is False
+    assert view.error == ""
+
+
+def test_scan_view_reports_cancel_and_empty_result(tmp_path) -> None:
+    class _Scanner:
+        def __init__(self, error: str, cancelled: bool):
+            self.results = []
+            self.best = ""
+            self.error = error
+            self.cancelled = cancelled
+
+        def scan(self, progress=None):
+            return []
+
+        def cancel(self):
+            return None
+
+    state = make_state(tmp_path)
+    state.scanner = _Scanner("Подбор пресета отменён", True)
+    state.scan._run()
+    assert state.scan.best == ""
+    assert "отмен" in state.scan.best_text().lower()
+    state = make_state(tmp_path)
+    state.scanner = _Scanner("ни один пресет не дал доступа", False)
+    state.scan._run()
+    assert "не дал доступа" in state.scan.best_text()

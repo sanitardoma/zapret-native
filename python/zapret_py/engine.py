@@ -162,6 +162,7 @@ class ZapretEngine:
         try:
             # На Windows передаём готовую строку: в .bat пути уже в кавычках,
             # а список аргументов потерял бы кавычки в путях с пробелами.
+            launch: str | list[str]
             if os.name == "nt":
                 launch = f'"{command.exe}" {command.args}'
             else:
@@ -222,7 +223,7 @@ class ZapretEngine:
                 except OSError:
                     pass
         for pid in self._find_processes():
-            terminate(pid)
+            terminate(pid, expected_names=WINWS_NAMES)
         if self.service_state() == "RUNNING":
             self.stop_service()
         if keep_preset:

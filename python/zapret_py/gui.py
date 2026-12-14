@@ -5,7 +5,9 @@ import queue
 import threading
 import time
 import tkinter as tk
+from collections.abc import Callable
 from tkinter import filedialog, messagebox, ttk
+from typing import cast
 
 from . import __version__
 from . import tray as tray_module
@@ -379,7 +381,7 @@ class App:
             while True:
                 kind, payload = self.events.get_nowait()
                 if kind == "status":
-                    text, color = payload  # type: ignore[misc]
+                    text, color = cast(tuple[str, str], payload)
                     self.status_label.configure(text=text, fg=color)
                 elif kind == "done":
                     self.busy = False
@@ -442,7 +444,7 @@ class App:
     def _install_hotkeys(self) -> None:
         if not self.config.hotkeys:
             return
-        bindings: dict[str, object] = {}
+        bindings: dict[str, Callable[[], None]] = {}
         if self.config.hotkey_bypass:
             bindings[self.config.hotkey_bypass] = lambda: self.events.put(("hotkey", "toggle"))
         if self.config.hotkey_discord:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 
 from .winproc import run_hidden
 
@@ -52,7 +53,7 @@ def gateway_mac(gateway: str) -> str:
         return ""
     try:
         completed = run_hidden(["arp", "-a", gateway], timeout=10)
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         return ""
     output = completed.stdout.decode("cp866", errors="replace")
     for line in output.splitlines():
@@ -70,7 +71,7 @@ def _probe() -> dict:
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", POWERSHELL_PROBE],
             timeout=20,
         )
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         return {}
     if completed.returncode != 0:
         return {}
@@ -204,25 +205,62 @@ _DNS_OK_CACHE: tuple[float, bool, str] | None = None
 
 
 def system_dns(timeout: float = 3.0) -> tuple[bool, str]:
-    """Работает ли системный DNS: без него подбор пресетов бессмыслен (2.0.6.1)."""
+    """Работает ли системный DNS: без него подбор пресетов бессмыслен (2.0.6.1).
+
+    Резолвер хоста может висеть десятки секунд, а три имени раньше опрашивались
+    последовательно. Спрашиваем их параллельно и не ждём дольше ``timeout`` —
+    иначе подбор пресетов начинался с многолетней (по ощущениям) паузы.
+    """
     global _DNS_OK_CACHE
+    import queue
     import socket
+    import threading
     import time
 
     now = time.monotonic()
     if _DNS_OK_CACHE and now - _DNS_OK_CACHE[0] < 30:
         return _DNS_OK_CACHE[1], _DNS_OK_CACHE[2]
     hosts = ("www.google.com", "discord.com", "web.telegram.org")
-    resolved = 0
-    for host in hosts:
+    answers: queue.Queue[bool] = queue.Queue()
+
+    def resolve(host: str) -> None:
         try:
             socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-            resolved += 1
+            answers.put(True)
         except OSError:
-            continue
+            answers.put(False)
+
+    for host in hosts:
+        threading.Thread(target=resolve, args=(host,), daemon=True,
+                         name="zapret-dns-probe").start()
+    resolved = 0
+    answered = 0
+    deadline = now + max(0.05, float(timeout or 0))
+    while answered < len(hosts):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            ok = answers.get(timeout=remaining)
+        except queue.Empty:
+            break
+        answered += 1
+        if ok:
+            resolved += 1
     if resolved:
         result = (True, f"работает ({resolved} из {len(hosts)})")
     else:
         result = (False, "имена не разрешаются — проверьте DNS/сеть")
     _DNS_OK_CACHE = (now, result[0], result[1])
     return result
+
+
+def tcp_open(host: str, port: int, timeout: float = 0.4) -> bool:
+    """Открыт ли TCP-порт (локальная проверка моста/прокси)."""
+    import socket
+
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except (OSError, ValueError):
+        return False

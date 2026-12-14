@@ -12,7 +12,7 @@ import os
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,7 @@ from . import webui_dialogs as dialogs
 from . import webui_kit as k
 from . import webui_screens as screens
 from . import webui_shell as shell
+from .blackbox import EventLog
 from .checks import run_checks
 from .config import Config, ConfigStore, normalize
 from .engine import ZapretEngine, is_admin
@@ -71,7 +72,20 @@ class ScanRow:
     mbps: float = 0.0
     runs: int = 0
     stability: float = 0.0
+    score: float = 0.0
     error: str = ""
+    checks: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _format_eta(seconds: float) -> str:
+    total = max(0, round(seconds))
+    if total < 60:
+        return f"{total} с"
+    minutes, rest = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes} мин {rest} с" if rest else f"{minutes} мин"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} ч {minutes} мин"
 
 
 class ScanView:
@@ -81,6 +95,12 @@ class ScanView:
         self.state = state
         self.running = False
         self.step = ""
+        self.stage = ""
+        self.round = 0
+        self.rounds = 0
+        self.eta_seconds: float | None = None
+        self.units_done = 0
+        self.units_total = 0
         self.done = 0
         self.total = 0
         self.best = ""
@@ -97,6 +117,13 @@ class ScanView:
         self.total = 0
         self.best = ""
         self.error = ""
+        self.finished_at = None
+        self.stage = ""
+        self.round = 0
+        self.rounds = 0
+        self.eta_seconds = None
+        self.units_done = 0
+        self.units_total = 0
         self.results = []
         self.step = "Готовлю список пресетов…"
         self.revision += 1
@@ -104,6 +131,13 @@ class ScanView:
 
     def _run(self) -> None:
         scanner = self.state.scanner
+        started = time.perf_counter()
+        self.state.events.record("scan", "start", "подбор пресетов")
+        fingerprint = ""
+        try:
+            fingerprint = str(self.state._fingerprint_cached() or "")
+        except Exception:  # noqa: BLE001 - отпечаток не критичен для подбора
+            fingerprint = ""
         try:
             def progress(preset: str, index: int, count: int) -> None:
                 self.step = f"Пресет {preset} ({index} из {count})"
@@ -111,21 +145,68 @@ class ScanView:
                 self.total = count
                 self.revision += 1
 
-            scanner.scan(progress=progress)
+            def detail(event: dict[str, Any]) -> None:
+                self.stage = str(event.get("stage") or "")
+                self.round = int(event.get("round") or 0)
+                self.rounds = int(event.get("rounds") or 0)
+                self.units_done = int(event.get("units_done") or 0)
+                self.units_total = int(event.get("units_total") or 0)
+                eta = event.get("eta")
+                self.eta_seconds = float(eta) if isinstance(eta, (int, float)) else None
+                preset = str(event.get("preset") or "")
+                if preset:
+                    self.step = (
+                        f"Пресет {preset} ({event.get('index')} из {event.get('total')}) · "
+                        f"раунд {self.round}/{self.rounds} · {self.stage}"
+                    )
+                    if self.eta_seconds is not None and self.eta_seconds > 0:
+                        self.step += f" · осталось ~{_format_eta(self.eta_seconds)}"
+                self.revision += 1
+
+            # Старые/тестовые сканеры могут принимать только progress.
+            import inspect
+
+            kwargs: dict[str, Any] = {"progress": progress}
+            try:
+                params = inspect.signature(scanner.scan).parameters
+                var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD
+                             for p in params.values())
+                if var_kw or "detail" in params:
+                    kwargs["detail"] = detail
+                if var_kw or "fingerprint" in params:
+                    kwargs["fingerprint"] = fingerprint
+            except (TypeError, ValueError):
+                pass
+            scanner.scan(**kwargs)
             self.results = [
                 ScanRow(
                     preset=item.preset, ok=item.ok, total=item.total, ping=item.ping,
                     mbps=item.mbps, runs=item.runs, stability=item.stability, error=item.error,
+                    score=float(getattr(item, "score", 0.0) or 0.0),
+                    checks=list(getattr(item, "checks", []) or []),
                 )
                 for item in scanner.results
             ]
             self.best = scanner.best
             self.done = len(self.results)
             self.total = max(self.total, len(self.results))
+            self.units_done = self.units_total
+            if not getattr(scanner, "cancelled", False):
+                self.state.remember_scan_results(fingerprint)
             if self.best:
-                self.state.remember_scan_result(self.best)
-            elif not self.results:
-                self.error = "не удалось проверить"
+                self.state.remember_scan_result(self.best, fingerprint=fingerprint)
+                # Раньше «Подобрать и включить» только запоминала пресет, но не
+                # включала обход. Как в C# (StartScanAndEnable) — запускаем лучший.
+                started, error = self.state.start_preset(self.best)
+                if not started:
+                    self.error = "пресет не включён: " + (error or "неизвестная ошибка")
+                    self.state.journal.warn("Подбор пресета: " + self.error)
+            elif getattr(scanner, "cancelled", False):
+                self.error = getattr(scanner, "error", "") or "Подбор пресета отменён"
+            elif getattr(scanner, "error", ""):
+                self.error = str(scanner.error)
+            else:
+                self.error = "ни один пресет не дал доступа"
         except RuntimeError as error:
             self.error = str(error)
             self.state.journal.warn(f"Подбор пресета: {error}")
@@ -133,6 +214,10 @@ class ScanView:
             self.error = str(error)
             self.state.journal.error(f"Подбор пресета не удался: {error}")
         finally:
+            self.state.events.record(
+                "scan", "error" if self.error else "ok",
+                self.best or self.error, (time.perf_counter() - started) * 1000,
+            )
             self.running = False
             self.finished_at = datetime.now()
             self.revision += 1
@@ -141,6 +226,8 @@ class ScanView:
         self.state.scanner.cancel()
 
     def percent(self) -> float:
+        if self.units_total:
+            return 100.0 * min(self.units_done, self.units_total) / self.units_total
         return 100.0 * self.done / self.total if self.total else 0.0
 
     def step_text(self) -> str:
@@ -156,9 +243,13 @@ class ScanView:
             return self.error
         row = next((item for item in self.results if item.preset.lower() == self.best.lower()), None)
         if row is None:
-            return "Лучший: " + self.best
-        return (f"Лучший: {row.preset} · {row.ok} из {row.total} · пинг {row.ping} мс · "
-                f"{row.mbps:.1f} Мбит/с · стабильность {round(row.stability * 100)}%")
+            text = "Лучший: " + self.best
+        else:
+            text = (f"Лучший: {row.preset} · {row.ok} из {row.total} · пинг {row.ping} мс · "
+                    f"{row.mbps:.1f} Мбит/с · стабильность {round(row.stability * 100)}%")
+        if self.error:
+            text += " · " + self.error
+        return text
 
 
 class ChecksView:
@@ -193,7 +284,7 @@ class UiState:
     _serializable = False
 
     def __init__(self, store: ConfigStore, config: Config, journal: Journal,
-                 engine: ZapretEngine, scanner, incy, telegram):
+                 engine: Any, scanner, incy, telegram):
         self.store = store
         self.config = config
         self.journal = journal
@@ -210,12 +301,12 @@ class UiState:
         self.lan = LanProxy(config, journal)
         self.screen = "home"
         self.maximized = False
-        self.window = None
-        self.tray = None
+        self.window: Any = None
+        self.tray: Any = None
         self._scan_shown = -1
         self._cache: dict[str, tuple[float, Any]] = {}
         self._cache_lock = threading.Lock()
-        self._traffic = None
+        self._traffic: Any = None
         self._traffic_at = 0.0
         self._traffic_state: dict[str, Any] = {}
         self._traffic_busy = False
@@ -226,6 +317,8 @@ class UiState:
         self._vpn_detected_at = 0.0
         self.jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
+        self._refilter_preparing = False
+        self._refilter_prepare_lock = threading.Lock()
         self._shutting_down = False
         self._demo_rates = False
         self._save_failed = False
@@ -233,7 +326,7 @@ class UiState:
         self._journal_filter = "all"
         self._journal_search = ""
         self._domain_input = ""
-        self._hotkeys = None
+        self._hotkeys: Any = None
         self.palette_open = False
         self.palette_query = ""
         self.palette_index = 0
@@ -242,11 +335,13 @@ class UiState:
         self._last_watch = 0.0
         self._restarts = 0
         self._last_restart = 0.0
+        self.events = EventLog()
         self._bypass_started = False
         self._verify_at = 0.0
         self._verified_current = False
         self._shutdown_done = False
         self.safe_mode_run = False
+        self.native_frame = False
         self._diagram_help = False
         self._low_health_since = 0.0
         self._autopilot_at = 0.0
@@ -397,8 +492,8 @@ class UiState:
             stamp = item.get("at")
             when = datetime.fromtimestamp(stamp) if isinstance(stamp, (int, float)) else datetime.now()
             result.append((float(item.get("mbps", 0) or 0), when))
-        if not result and getattr(self.config, "last_speed_mbps", 0):
-            stamp = getattr(self.config, "last_speed_at", 0) or 0
+        if not result and self.config.last_speed_mbps:
+            stamp = self.config.last_speed_at or 0
             when = datetime.fromtimestamp(stamp) if stamp else datetime.now()
             result.append((float(self.config.last_speed_mbps), when))
         return result
@@ -500,11 +595,35 @@ class UiState:
             parts.append(line)
         return " · ".join(parts)
 
-    def remember_scan_result(self, preset: str) -> None:
+    def remember_scan_results(self, fingerprint: str = "") -> None:
+        """Сохранить результаты всех проверенных пресетов для отпечатка сети."""
+        if not fingerprint:
+            return
+        from . import scanhistory
+
+        skipped = {"не удалось проверить", "бюджет времени подбора исчерпан", "подбор отменён"}
+        changed = False
+        for row in self.scan.results:
+            if row.runs <= 0 and (not row.error or row.error in skipped):
+                continue
+            scanhistory.record(
+                self.config, fingerprint, row.preset,
+                ok=row.ok, total=row.total, score=row.score,
+                stability=row.stability, runs=row.runs, mbps=row.mbps, error=row.error,
+            )
+            changed = True
+        if changed:
+            self.save()
+
+    def remember_scan_result(self, preset: str, fingerprint: str = "") -> None:
         row = next((item for item in self.scan.results if item.preset.lower() == preset.lower()), None)
         if row is None:
             return
+        previous = str(self.config.preset or "")
         self.config.preset = preset
+        if previous and previous.lower() != preset.lower():
+            self.config.previous_preset = previous
+        self.config.last_scan_at = time.time()
         self.config.last_stability = row.stability
         history = getattr(self.config, "scan_history", None)
         if not isinstance(history, list):
@@ -513,8 +632,24 @@ class UiState:
         history.insert(0, {
             "at": time.time(), "preset": row.preset, "ok": row.ok, "total": row.total,
             "ping": row.ping, "mbps": row.mbps, "stability": row.stability,
+            "fingerprint": fingerprint,
+            "failed": [str(item.get("name") or "?") for item in row.checks
+                       if not item.get("ok")],
         })
         del history[10:]
+        if fingerprint:
+            from . import scanhistory
+
+            mapped = getattr(self.config, "fingerprint_presets", None)
+            if not isinstance(mapped, dict):
+                mapped = {}
+                self.config.fingerprint_presets = mapped
+            mapped[fingerprint] = preset
+            trend_data = scanhistory.trend(self.config, fingerprint, preset)
+            if trend_data.get("degraded"):
+                self.journal.warn(
+                    f"Пресет {preset}: {scanhistory.trend_text(trend_data)}"
+                )
         try:
             from .behaviors import network_name
 
@@ -529,7 +664,25 @@ class UiState:
             pass
         self.save()
 
+    def scan_trend_text(self, preset: str = "") -> str:
+        """Короткий тренд пресета на текущей сети (для карточки/истории)."""
+        from . import scanhistory
+
+        preset = preset or str(self.scan.best or self.config.preset or "")
+        fingerprint = str(self._fingerprint_cached() or "")
+        if not preset or not fingerprint:
+            return ""
+        return scanhistory.trend_text(scanhistory.trend(self.config, fingerprint, preset))
+
     def save(self) -> None:
+        try:
+            from .health import ConfigHistory
+
+            # Снимок делаем ДО записи: это предыдущее рабочее состояние,
+            # к которому можно вернуться, если новые настройки окажутся плохими.
+            ConfigHistory(self.data_dir).capture(self.store.path)
+        except Exception:  # noqa: BLE001,S110 - история настроек не критична
+            pass
         try:
             self.store.save(self.config)
             self._save_failed = False
@@ -717,8 +870,12 @@ class UiState:
                 self.xray.stop()
                 self._cache.pop("vpn_info", None)
                 return ""
-            ok, error = self.xray.start()
+            starter = getattr(self.xray, "start_with_failover", self.xray.start)
+            ok, error = starter()
             self._cache.pop("vpn_info", None)
+            if ok:
+                self.save()
+                self.prepare_refilter_async()
             return "" if ok else error
         if source == "incy":
             if self.incy.running:
@@ -739,7 +896,7 @@ class UiState:
 
                 pids = winproc.process_ids([name]).get(name, [])
                 for pid in pids:
-                    winproc.terminate(pid)
+                    winproc.terminate(pid, expected_names=(name,))
                 self._cache.pop("vpn_info", None)
                 return ""
             if not exe:
@@ -893,7 +1050,7 @@ class UiState:
         for name in ("ipv6_state", "network_name", "conflicts_text", "doh_state",
                      "tun_info", "refilter_info", "components_rows", "vpn_info",
                      "system_dns_state", "dns_verdict_text", "ipv6_verdict_text",
-                     "browser_probe_ok"):
+                     "browser_probe_ok", "fingerprint"):
             try:
                 getattr(self, name)
             except Exception as error:  # noqa: BLE001 - прогрев не критичен
@@ -973,6 +1130,60 @@ class UiState:
                                lambda: tun.status(self.data_dir), default)
         return value if isinstance(value, dict) else default
 
+    def _tun_server_hosts(self, info: dict[str, Any] | None = None) -> str:
+        """Адреса VPN-сервера для anti-loop: Xray — из конфига, сторонний — из TCP-таблицы."""
+        from . import winproc
+
+        info = info if isinstance(info, dict) else self.vpn_info
+        if str(info.get("kind") or "") != "socks5" or not int(info.get("port") or 0):
+            return ""
+        if info.get("source") == "xray":
+            server = self.xray._server() or {}
+            return str(server.get("host") or "")
+        pids: set[int] = set()
+        try:
+            pid = int(info.get("pid") or 0)
+        except (TypeError, ValueError):
+            pid = 0
+        if pid > 0:
+            pids.add(pid)
+        exe = str(info.get("exe") or getattr(self.config, "vpn_exe", "") or "")
+        if not exe and info.get("source") == "incy":
+            exe = str(getattr(self.config, "incy_exe", "") or "")
+        if exe:
+            name = Path(exe).name.lower()
+            try:
+                pids.update(winproc.process_ids([name]).get(name, []))
+            except Exception:  # noqa: BLE001,S110 - перечисление процессов не критично
+                pass
+        if not pids and info.get("source") == "incy":
+            try:
+                pids.update(self.incy._processes())
+            except Exception:  # noqa: BLE001,S110
+                pass
+        if not pids:
+            return ""
+        from . import vpn as vpn_module
+
+        return ",".join(vpn_module.remote_endpoints(sorted(pids))[:8])
+
+    @property
+    def tun_server_hosts(self) -> str:
+        return str(self._cached("tun_server_hosts", 5.0,
+                                lambda: self._tun_server_hosts()) or "")
+
+    @property
+    def tun_block_reason(self) -> str:
+        """Причина, по которой чип TUN должен быть неактивен (пусто — можно)."""
+        info = self.vpn_info
+        if not info.get("running") or not int(info.get("port") or 0):
+            return "сначала подключите VPN-клиент"
+        if str(info.get("kind") or "") != "socks5":
+            return "нужен SOCKS5-прокси (HTTP не поддерживается)"
+        if not self.tun_server_hosts:
+            return "адрес VPN-сервера не определён — TUN недоступен"
+        return ""
+
     @property
     def refilter_info(self) -> dict[str, Any]:
         """Список Re:filter: разбор 1.7 МБ GeoSite идёт в фоне."""
@@ -984,6 +1195,84 @@ class UiState:
         value = self._bg_cache("refilter", 120.0,
                                lambda: refilter.info(self.data_dir, self.config), default)
         return value if isinstance(value, dict) else default
+
+    def refilter_status_text(self, info: dict[str, Any] | None = None) -> str:
+        """Человекочитаемое состояние списка: домены, возраст, применён ли."""
+        info = info if isinstance(info, dict) else self.refilter_info
+        installed = bool(info.get("installed"))
+        count = int(info.get("count") or 0)
+        if not installed:
+            base = "файл не скачан"
+        else:
+            updated = float(info.get("updated") or 0)
+            if updated:
+                when = datetime.fromtimestamp(updated)
+                age_days = max(0, (datetime.now() - when).days)
+                age = "сегодня" if age_days == 0 else (
+                    "вчера" if age_days == 1 else f"{age_days} дн. назад")
+                base = f"{count} доменов · обновлён {when.strftime('%d.%m.%Y %H:%M')} ({age})"
+            else:
+                base = f"{count} доменов"
+        enabled = bool(info.get("enabled", True))
+        if not enabled:
+            state_text = "выключен"
+        elif installed and self.xray.running:
+            state_text = "применён — Xray работает по списку"
+        elif installed and self.xray_ready:
+            state_text = "ждёт запуска Xray"
+        else:
+            state_text = "не применён"
+        return base + " · " + state_text
+
+    def start_refilter_update_job(self) -> bool:
+        """Фоновое обновление Re:filter с перезапуском Xray для применения."""
+        from . import refilter
+
+        if self.job("refilter"):
+            return False
+        state = self
+
+        def worker(report) -> dict[str, Any]:
+            def progress(percent: int, done: int, total: int) -> None:
+                report(percent=max(1, min(99, int(percent))),
+                       message=f"скачиваю список · {done} из {max(1, total)} МБ")
+
+            result = refilter.update(state.data_dir, progress=progress)
+            state._cache.pop("refilter", None)
+            if not result.get("ok"):
+                return {"ok": False, "error": str(result.get("error") or "не удалось")}
+            if state.xray.running:
+                state.xray.stop()
+                restarted, error = state.xray.start()
+                if restarted:
+                    state.journal.info("Xray перезапущен: список Re:filter обновлён")
+                else:
+                    state.journal.error("Xray: " + error)
+            return {"ok": True, "message": "доменов: " + str(result.get("count") or 0)}
+
+        return self.start_job("refilter", "Обновление списка Re:filter", worker)
+
+    def maybe_refilter_update(self) -> bool:
+        """Плановое автообновление Re:filter (по умолчанию раз в сутки)."""
+        if not bool(getattr(self.config, "blocked_list_enabled", True)):
+            return False
+        if not bool(getattr(self.config, "refilter_auto_update", True)):
+            return False
+        if self.job("refilter"):
+            return False
+        from . import refilter
+
+        try:
+            hours = max(1, int(getattr(self.config, "refilter_update_interval_hours", 24) or 24))
+        except (TypeError, ValueError):
+            hours = 24
+        # Планово обновляем только уже установленный список; первичную
+        # автозагрузку при запуске Xray делает prepare_refilter_async().
+        if not refilter.path(self.data_dir).is_file():
+            return False
+        if not refilter.due_for_update(self.data_dir, hours):
+            return False
+        return self.start_refilter_update_job()
 
     @property
     def components_rows(self) -> list[dict[str, Any]]:
@@ -1061,6 +1350,151 @@ class UiState:
         names = self.xray_server_names
         current = str(getattr(self.config, "xray_server", "") or "")
         return names.index(current) if current in names else 0
+
+    def xray_health_for(self, name: str) -> str:
+        """Короткая строка здоровья сервера для списка Xray."""
+        health = getattr(self.config, "xray_health", None)
+        entry = health.get(name) if isinstance(health, dict) else None
+        if not isinstance(entry, dict) or not entry:
+            return ""
+        if entry.get("ok"):
+            return f"✓ {int(entry.get('latency_ms') or 0)} мс"
+        return "✗ " + str(entry.get("error") or "недоступен")[:36]
+
+    def start_xray_health_job(self) -> bool:
+        """Фоновая проверка серверов Xray и автопереключение при падении активного."""
+        from . import xray
+
+        if self.job("xray_health"):
+            return False
+        state = self
+
+        def worker(report) -> dict[str, Any]:
+            report(message="проверяю серверы Xray…", percent=10)
+            servers = [item for item in (state.config.servers or []) if isinstance(item, dict)]
+            results = xray.probe_servers(servers, timeout=1.5)
+            health = getattr(state.config, "xray_health", None)
+            if not isinstance(health, dict):
+                health = {}
+            if not isinstance(state.config.xray_health, dict):
+                state.config.xray_health = health
+            health = state.config.xray_health
+            health.update(results)
+            state.config.xray_health_checked_at = time.time()
+            state.save()
+            healthy = [name for name, item in results.items() if item.get("ok")]
+            if (state.xray.running and bool(getattr(state.config, "xray_auto_failover", True))
+                    and results):
+                active = str(getattr(state.config, "xray_server", "") or "")
+                active_entry = results.get(active, {})
+                if not active_entry.get("ok"):
+                    candidates = sorted(
+                        (int(item.get("latency_ms") or 99999), name)
+                        for name, item in results.items()
+                        if item.get("ok") and name != active
+                    )
+                    if candidates:
+                        chosen = candidates[0][1]
+                        target = next((item for item in servers
+                                       if str(item.get("name") or "") == chosen), None)
+                        if target is not None:
+                            state.journal.warn(
+                                f"Xray: сервер «{active or '—'}» недоступен — "
+                                f"переключаю на «{chosen}»"
+                            )
+                            state.xray.stop()
+                            ok, error = state.xray.start_with_failover(target)
+                            if ok:
+                                state.config.xray_server = chosen
+                                state.save()
+                                state.journal.info(f"Xray переключён на «{chosen}»")
+                            else:
+                                state.journal.error("Xray: автопереключение не удалось: " + error)
+            return {"ok": True,
+                    "message": f"доступно {len(healthy)} из {len(results)} серверов"}
+
+        return self.start_job("xray_health", "Проверка серверов Xray", worker)
+
+    def maybe_xray_health_check(self) -> bool:
+        """Запустить периодическую проверку, если Xray работает и пришло время."""
+        if not self.xray.running:
+            return False
+        if not bool(getattr(self.config, "xray_health_watch", True)):
+            return False
+        try:
+            interval = max(1, int(getattr(self.config, "xray_health_interval_minutes", 5) or 5)) * 60
+        except (TypeError, ValueError):
+            interval = 300
+        try:
+            last = float(getattr(self.config, "xray_health_checked_at", 0) or 0)
+        except (TypeError, ValueError):
+            last = 0.0
+        if time.time() - last < interval:
+            return False
+        return self.start_xray_health_job()
+
+    def start_xray_subscription_update(self) -> bool:
+        """Фоново обновить сохранённую Xray-подписку и слить серверы."""
+        from . import xray
+
+        url = str(getattr(self.config, "xray_subscription_url", "") or "").strip()
+        if not url:
+            return False
+        if self.job("xray_sub"):
+            return False
+        state = self
+
+        def worker(report) -> dict[str, Any]:
+            report(message="обновляю подписку Xray…", percent=10)
+            state.config.xray_subscription_tried_at = time.time()
+            state.save()
+            servers, error = xray.fetch_subscription(url)
+            if error:
+                return {"ok": False, "error": error}
+            for server in servers:
+                server["subscription"] = url
+            # Старые серверы этой подписки заменяем свежими; ручные — сохраняем.
+            kept = [item for item in (state.config.servers or [])
+                    if str(item.get("link") or "") and item.get("subscription") != url]
+            links = {str(item.get("link") or "") for item in kept}
+            fresh = []
+            for server in servers:
+                link = str(server.get("link") or "")
+                if not link or link in links:
+                    continue
+                links.add(link)
+                fresh.append(server)
+            state.config.servers = kept + fresh
+            names = [str(item.get("name") or "") for item in state.config.servers]
+            if str(state.config.xray_server or "") not in names:
+                state.config.xray_server = next((name for name in names if name), "")
+            state.config.xray_subscription_updated_at = time.time()
+            state.save()
+            state.journal.info(
+                f"Подписка Xray обновлена: серверов {len(state.config.servers)} (+{len(fresh)})"
+            )
+            return {"ok": True,
+                    "message": f"серверов: {len(state.config.servers)} (+{len(fresh)})"}
+
+        return self.start_job("xray_sub", "Обновление подписки Xray", worker)
+
+    def maybe_xray_subscription_update(self) -> bool:
+        """Автообновление подписки по расписанию (по умолчанию раз в 24 ч)."""
+        if not bool(getattr(self.config, "xray_auto_update_subscriptions", True)):
+            return False
+        url = str(getattr(self.config, "xray_subscription_url", "") or "").strip()
+        if not url or self.job("xray_sub"):
+            return False
+        try:
+            interval = max(1, int(getattr(self.config,
+                                                   "xray_subscription_interval_hours", 24) or 24)) * 3600
+            last = max(float(getattr(self.config, "xray_subscription_tried_at", 0) or 0),
+                       float(getattr(self.config, "xray_subscription_updated_at", 0) or 0))
+        except (TypeError, ValueError):
+            interval, last = 86400, 0.0
+        if time.time() - last < interval:
+            return False
+        return self.start_xray_subscription_update()
 
     @property
     def vpn_port_open(self) -> bool:
@@ -1158,6 +1592,11 @@ class UiState:
             threading.Thread(target=self._prime_fingerprint, daemon=True).start()
         return entry[1]
 
+    def _fingerprint_cached(self) -> str:
+        """Уже посчитанный отпечаток без запуска фонового PowerShell."""
+        entry = self._cache.get("fingerprint")
+        return str(entry[1] or "") if entry else ""
+
     def _prime_fingerprint(self) -> None:
         from . import netinfo
 
@@ -1171,6 +1610,7 @@ class UiState:
 
     def start_preset(self, preset: str) -> tuple[bool, str]:
         """Запуск пресета с запоминанием предыдущего (Engine.StartPreset)."""
+        started_at = time.perf_counter()
         if self.safe_mode_run:
             return False, "безопасный режим: обход отключён (смотрите журнал)"
         if not preset:
@@ -1185,6 +1625,11 @@ class UiState:
         if previous and previous != preset:
             self.config.previous_preset = previous
         started, error = self.engine.start(preset)
+        self.events.record(
+            "start_preset", "ok" if started else "error",
+            preset + ((" · " + error) if error else ""),
+            (time.perf_counter() - started_at) * 1000,
+        )
         if not started:
             if self.config.kill_switch and self.elevated:
                 _ok, info = killswitch.enable()
@@ -1267,6 +1712,65 @@ class UiState:
             if latest:
                 self.config.zapret_latest_version = latest
                 self.save()
+        try:
+            self.maybe_xray_subscription_update()
+        except Exception as error:  # noqa: BLE001 - автообновление не критично
+            self.journal.warn(f"Подписка Xray: автопроверка не удалась: {error}")
+        try:
+            self.maybe_refilter_update()
+        except Exception as error:  # noqa: BLE001 - расписание не должно ронять старт
+            self.journal.warn(f"Re:filter: автообновление не удалось: {error}")
+
+    def prepare_refilter_async(self) -> None:
+        """Фоновая автозагрузка Re:filter при запуске Xray (не блокирует UI).
+
+        Если файл уже установлен, воркер сразу выходит. Если его нет и час с
+        прошлой попытки прошёл, ``refilter.ensure`` скачает список; после
+        успешной загрузки работающий Xray перезапускается со сплит-правилом.
+        """
+        if not bool(getattr(self.config, "blocked_list_enabled", True)):
+            return
+        if getattr(self, "_shutting_down", False):
+            return
+        with self._refilter_prepare_lock:
+            if self._refilter_preparing:
+                return
+            self._refilter_preparing = True
+        threading.Thread(target=self._prepare_refilter_worker, daemon=True,
+                         name="zapret-refilter-auto").start()
+
+    def _prepare_refilter_worker(self) -> None:
+        from . import refilter
+
+        try:
+            if self._shutting_down:
+                return
+            if self.job("refilter"):
+                return
+            if refilter.ensure(self.data_dir, auto_download=False) is not None:
+                return
+            result = refilter.ensure(self.data_dir, auto_download=True)
+            self._cache.pop("refilter", None)
+            if result is None:
+                self.journal.warn(
+                    "Re:filter: список не скачан — Xray пока направляет весь трафик через VPN"
+                )
+                return
+            self.journal.info("Re:filter: список загружен автоматически")
+            if self.xray.running and not self._shutting_down:
+                self.xray.stop()
+                ok, error = self.xray.start()
+                if ok:
+                    self.journal.info(
+                        "Xray перезапущен: включена маршрутизация по списку Re:filter"
+                    )
+                else:
+                    self.journal.error("Xray: " + error)
+        except Exception as error:  # noqa: BLE001 - автоподготовка не должна ронять окно
+            self.journal.warn(f"Re:filter: автозагрузка не удалась: {error}")
+        finally:
+            with self._refilter_prepare_lock:
+                self._refilter_preparing = False
 
     def shutdown(self, force: bool = False) -> None:
         """Выход: остановить обход/VPN, снять трей и горячие клавиши, сохранить настройки."""
@@ -1322,10 +1826,11 @@ class UiState:
         try:
             from . import updateguard
 
-            updateguard.mark_clean_exit()
+            updateguard.mark_clean_exit(log=self.journal.warn)
         except Exception:  # noqa: BLE001,S110 - отметка не критична
             pass
         self.save()
+        self.events.record("shutdown", "ok", "настройки сохранены")
 
     def periodic(self) -> None:
         """Аналог App.Watch(): расписание, сети, отпечаток, античит, сторожа."""
@@ -1367,6 +1872,18 @@ class UiState:
             self.verify_after_switch()
         except Exception as error:  # noqa: BLE001
             self.journal.warn(f"Проверка после переключения: {error}")
+        try:
+            self.maybe_xray_health_check()
+        except Exception as error:  # noqa: BLE001 - мониторинг не должен ронять тик
+            self.journal.warn(f"Здоровье Xray: {error}")
+        try:
+            self.maybe_xray_subscription_update()
+        except Exception as error:  # noqa: BLE001
+            self.journal.warn(f"Подписка Xray: {error}")
+        try:
+            self.maybe_refilter_update()
+        except Exception as error:  # noqa: BLE001
+            self.journal.warn(f"Re:filter: {error}")
 
     def watchdog_tick(self) -> None:
         """Перезапуск упавшего winws2, как в App.Watch()."""
@@ -1548,6 +2065,7 @@ class UiState:
 
     def scan_history_rows(self) -> list[tuple[str, str]]:
         rows = []
+        fingerprint = str(self._fingerprint_cached() or "")
         for item in (getattr(self.config, "scan_history", None) or []):
             preset = str(item.get("preset", "—"))
             stamp = item.get("at")
@@ -1557,6 +2075,16 @@ class UiState:
                                            item.get("ping", 0))
             if float(item.get("mbps", 0) or 0) > 0:
                 text += " · {:.1f} Мбит/с".format(float(item["mbps"]))
+            from . import scanhistory
+
+            trend_text = scanhistory.trend_text(
+                scanhistory.trend(self.config, fingerprint or "—", preset)
+            ) if fingerprint else ""
+            if trend_text:
+                text += " · " + trend_text
+            failed = item.get("failed") or []
+            if failed:
+                text += " · провал: " + ", ".join(str(name) for name in failed[:3])
             rows.append((preset, text))
         return rows
 
@@ -1629,6 +2157,7 @@ class Api:
             html = _compose(state)
         except Exception as error:  # noqa: BLE001 - окно не должно оставаться пустым
             state.journal.error(f"Отрисовка экрана {state.screen}: {error}")
+            state.events.record("render", "error", f"{state.screen}: {error}")
             html = _error_page(state.screen, error)
         return {"html": html, "theme": state.theme, "screen": state.screen,
                 "palette": state.palette_open}
@@ -1639,6 +2168,7 @@ class Api:
             return self._tick()
         except Exception as error:  # noqa: BLE001 - тик не должен вешать окно
             state.journal.error(f"Тик интерфейса: {error}")
+            state.events.record("tick", "error", str(error))
             return {"text": {"pillTitle": state.mode_text()}}
 
     def _tick(self) -> dict[str, Any]:
@@ -1656,7 +2186,8 @@ class Api:
                     k.c(k.BLUE) if state.vpn_running else k.c(k.TEXT_MUTE)))},
         }
         widths: dict[str, str] = {}
-        for name in ("update", "check", "components", "xray", "refilter"):
+        for name in ("update", "check", "components", "xray", "xray_health",
+                     "xray_sub", "refilter"):
             job = state.job(name)
             if not job:
                 continue
@@ -1681,13 +2212,26 @@ class Api:
         method = getattr(self, "act_" + name, None)
         if method is None:
             return {"error": "неизвестное действие: " + name}
+        started = time.perf_counter()
         try:
             result = method(*args)
         except TypeError as error:
+            self.state.events.record("action:" + name, "error", str(error),
+                                     (time.perf_counter() - started) * 1000)
             return {"error": str(error)}
         except Exception as error:  # noqa: BLE001 - ошибка действия не должна ронять окно
             self.state.journal.error(f"Действие {name}: {error}")
+            self.state.events.record("action:" + name, "error", str(error),
+                                     (time.perf_counter() - started) * 1000)
             return {"error": str(error)}
+        detail = ""
+        status = "ok"
+        if isinstance(result, dict):
+            detail = str(result.get("error") or result.get("message") or "")
+            if result.get("error"):
+                status = "error"
+        self.state.events.record("action:" + name, status, detail,
+                                 (time.perf_counter() - started) * 1000)
         if isinstance(result, dict):
             # Переход на другой экран и оверлеи начинают с верха, остальные действия
             # (тумблеры, поля) сохраняют прокрутку, иначе страница прыгает наверх.
@@ -1826,7 +2370,13 @@ class Api:
             def worker(report) -> dict[str, Any]:
                 report(message="загружаю подписку…", percent=10)
                 servers, error = xray.fetch_subscription(raw)
-                return apply(servers, error)
+                result = apply(servers, error)
+                if result.get("ok"):
+                    state.config.xray_subscription_url = raw
+                    state.config.xray_subscription_updated_at = time.time()
+                    state.config.xray_subscription_tried_at = time.time()
+                    state.save()
+                return result
 
             if state.start_job("xray", "Импорт подписки Xray", worker):
                 return self._render()
@@ -1867,6 +2417,8 @@ class Api:
         self.state.xray.stop()
         self.state.config.servers = []
         self.state.config.xray_server = ""
+        self.state.config.xray_health = {}
+        self.state.config.xray_subscription_url = ""
         self.state.save()
         return self._render()
 
@@ -1890,9 +2442,35 @@ class Api:
             self.state.xray.stop()
             self.state.journal.info("Xray остановлен")
         else:
-            ok, error = self.state.xray.start()
+            starter = getattr(self.state.xray, "start_with_failover", self.state.xray.start)
+            ok, error = starter()
             if not ok:
                 self.state.journal.error("Xray: " + error)
+            else:
+                self.state.save()
+                self.state.prepare_refilter_async()
+        return self._render()
+
+    def act_xray_health(self) -> dict[str, Any]:
+        """Проверить серверы Xray в фоне (с автопереключением при падении)."""
+        if not self.state.config.servers:
+            self.state.journal.warn("Xray: нет серверов для проверки")
+            return self._render()
+        if self.state.start_xray_health_job():
+            self.state.journal.info("Xray: проверяю серверы…")
+        else:
+            self.state.journal.info("Проверка серверов Xray уже идёт")
+        return self._render()
+
+    def act_xray_subscription_update(self) -> dict[str, Any]:
+        """Обновить сохранённую подписку Xray вручную."""
+        if not str(getattr(self.state.config, "xray_subscription_url", "") or "").strip():
+            self.state.journal.warn("Xray: сохранённой подписки нет — вставьте ссылку https://…")
+            return self._render()
+        if self.state.start_xray_subscription_update():
+            self.state.journal.info("Xray: обновляю подписку…")
+        else:
+            self.state.journal.info("Обновление подписки Xray уже идёт")
         return self._render()
 
     # --- компоненты, Re:filter и TUN
@@ -1944,24 +2522,24 @@ class Api:
         return self._render()
 
     def act_refilter_update(self) -> dict[str, Any]:
-        from . import refilter
-        state = self.state
-
-        def worker(report) -> dict[str, Any]:
-            def progress(percent: int, done: int, total: int) -> None:
-                report(percent=max(1, min(99, int(percent))),
-                       message=f"скачиваю список · {done} из {max(1, total)} МБ")
-
-            result = refilter.update(state.data_dir, progress=progress)
-            state._cache.pop("refilter", None)
-            if not result.get("ok"):
-                return {"ok": False, "error": str(result.get("error") or "не удалось")}
-            return {"ok": True,
-                    "message": "доменов: " + str(result.get("count") or 0)}
-
-        if state.start_job("refilter", "Обновление списка Re:filter", worker):
+        if self.state.start_refilter_update_job():
             return self._render()
-        state.journal.info("Список Re:filter уже обновляется")
+        self.state.journal.info("Список Re:filter уже обновляется")
+        return self._render()
+
+    def act_refilter_check(self) -> dict[str, Any]:
+        """Проверить установленный список Re:filter и записать итог в журнал."""
+        from . import refilter
+
+        info = refilter.info(self.state.data_dir, self.state.config)
+        self.state._cache["refilter"] = (time.monotonic(), info)
+        text = self.state.refilter_status_text(info)
+        if info.get("installed"):
+            self.state.journal.info(
+                f"Re:filter: {text} · категория {info.get('category') or '—'}"
+            )
+        else:
+            self.state.journal.warn("Re:filter: " + text)
         return self._render()
 
     def act_refilter_toggle(self) -> dict[str, Any]:
@@ -1969,6 +2547,15 @@ class Api:
             getattr(self.state.config, "blocked_list_enabled", True))
         self.state.save()
         self.state._cache.pop("refilter", None)
+        if self.state.xray.running:
+            self.state.xray.stop()
+            ok, error = self.state.xray.start()
+            if ok:
+                self.state.journal.info("Xray перезапущен: правило Re:filter применено")
+                if self.state.config.blocked_list_enabled:
+                    self.state.prepare_refilter_async()
+            else:
+                self.state.journal.error("Xray: " + error)
         state = "включён" if self.state.config.blocked_list_enabled else "выключен"
         self.state.journal.info("Список Re:filter " + state)
         return self._render()
@@ -1992,11 +2579,15 @@ class Api:
             state.journal.warn("TUN: нужен SOCKS5-прокси (HTTP не поддерживается)")
             return self._render()
         socks_port = int(info.get("port") or 0)
-        server_host = ""
-        if info.get("source") == "xray":
-            server_host = str((state.xray._server() or {}).get("host") or "")
+        server_host = state._tun_server_hosts(info)
         if not socks_port:
             self.state.journal.warn("TUN: сначала подключите VPN-клиент")
+            return self._render()
+        if not server_host:
+            self.state.journal.warn(
+                "TUN: не удалось определить адрес VPN-сервера (нет активных "
+                "соединений клиента) — TUN выключен, трафик не зациклен"
+            )
             return self._render()
         if state.engine.running:
             state.engine.stop()
@@ -2193,14 +2784,14 @@ class Api:
         if mode == browserproxy.MODE_OFF:
             config.browser_vpn_backup = ""
             new_backup = ""
-            info = browserproxy.disable(backup)
+            message = browserproxy.disable(backup)
         else:
-            new_backup, info = browserproxy.apply(mode, self.state.data_dir, port, backup)
+            new_backup, message = browserproxy.apply(mode, self.state.data_dir, port, backup)
             config.browser_vpn_backup = new_backup
         config.browser_vpn_mode = mode
         config.browser_vpn_port = port if mode != browserproxy.MODE_OFF else 0
         self.state.save()
-        self.state.journal.info("Браузерный VPN: " + info)
+        self.state.journal.info("Браузерный VPN: " + message)
         return {"render": True}
 
     def act_browser_list(self) -> dict[str, Any]:
@@ -3271,15 +3862,15 @@ def _place_window(handle: int) -> None:
 def _home_snapshot(state: UiState) -> dict[str, Any]:
     """Точечное обновление Главной без пересборки дерева."""
     bypass = state.engine_running
-    vpn = state.incy_running
+    vpn_on = state.incy_running
     scan = state.scan
     text = {
         "bypassState": "включён" if bypass else "выключен",
         "bypassPreset": f"пресет: {state.config.preset}" if state.config.preset else "пресет не выбран",
         "bypassChipText": "Выключить обход" if bypass else "Включить обход",
-        "vpnState": "подключён" if vpn else "отключён",
+        "vpnState": "подключён" if vpn_on else "отключён",
         "vpnPort": state.vpn_address or "VPN не выбран",
-        "vpnChipText": "Отключить VPN" if vpn else "Подключить VPN",
+        "vpnChipText": "Отключить VPN" if vpn_on else "Подключить VPN",
         "scanStep": scan.step_text(),
         "scanButtonText": "Подбирать…" if scan.running else "Подобрать и включить",
         "resultsHint": state.checks_hint(),
@@ -3292,7 +3883,7 @@ def _home_snapshot(state: UiState) -> dict[str, Any]:
         from . import traffic as traffic_module
 
         rates = state.traffic_rates
-        vpn = rates.get("vpn") or {}
+        vpn_rates = rates.get("vpn") or {}
         direct = rates.get("direct") or {}
         zapret = rates.get("zapret") or {}
 
@@ -3302,9 +3893,10 @@ def _home_snapshot(state: UiState) -> dict[str, Any]:
             return (f"↓ {traffic_module.format_rate(item.get('in'))} "
                     f"↑ {traffic_module.format_rate(item.get('out'))}")
 
-        text["rateVpn"] = rate_text(vpn, bool(vpn.get("available")))
+        text["rateVpn"] = rate_text(vpn_rates, bool(vpn_rates.get("available")))
         text["rateZapret"] = rate_text(zapret, bool(zapret.get("measured")))
         text["rateDirect"] = rate_text(direct)
+        text["rateOutbounds"] = screens.outbound_text(rates)
         text["blockedCount"] = f"доменов: {int(state.refilter_info.get('count') or 0)}"
     except Exception as error:  # noqa: BLE001 - счётчики не должны ломать тик
         text["rateVpn"] = "не измеряется"
@@ -3539,16 +4131,26 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
         return 0
     config = store.load()
     normalized = normalize(config)
-    if normalized:
-        store.save(config)
+    save_error = ""
+    if normalized or store.migrations:
+        try:
+            store.save(config)
+        except OSError as error:
+            save_error = str(error)
     if zapret_dir:
         config.zapret_dir = zapret_dir
     loc.set_lang(config.lang)
     journal = Journal(store.path.parent / "zapret-py.log")
+    if save_error:
+        journal.warn("Конфиг не сохранён: " + save_error)
+    if store.migrations:
+        journal.info("Конфиг мигрирован: " + "; ".join(store.migrations))
+    if getattr(store, "last_secret_error", ""):
+        journal.warn("Секреты конфига: " + str(store.last_secret_error))
     from . import updateguard
 
-    update_state = updateguard.recover_on_start()
-    crash_loop = updateguard.record_boot()
+    update_state = updateguard.recover_on_start(log=journal.warn)
+    crash_loop = updateguard.record_boot(log=journal.warn)
     if update_state == "rolled_back":
         journal.warn("Обновление откатано: новая версия не запустилась — возвращаю прежнюю")
         return 0
@@ -3563,7 +4165,8 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     state = UiState(store, config, journal, engine, scanner, incy, telegram)
     state.safe_mode_run = crash_loop
     threading.Thread(target=updateguard.mark_healthy_later,
-                     args=(sys.executable, 60), daemon=True).start()
+                     args=(sys.executable, 60), kwargs={"log": journal.warn},
+                     daemon=True).start()
     killswitch.cleanup()
     threading.Thread(target=state.check_updates_quietly, daemon=True).start()
     if getattr(config, "browser_vpn_mode", browserproxy.MODE_OFF) != browserproxy.MODE_OFF:
@@ -3625,8 +4228,12 @@ def main(config_path: str | None = None, zapret_dir: str | None = None,
     def on_loaded() -> None:
         _place_window(_hwnd(window))
         _enable_window_resize(_hwnd(window))
-        threading.Timer(2.0, lambda: (_place_window(_hwnd(window)),
-                                      _enable_window_resize(_hwnd(window)))).start()
+
+        def _reposition_later() -> None:
+            _place_window(_hwnd(window))
+            _enable_window_resize(_hwnd(window))
+
+        threading.Timer(2.0, _reposition_later).start()
         state.on_startup()
 
     window.events.loaded += on_loaded
@@ -3656,10 +4263,11 @@ def _safe_user_path(value: str) -> str:
     return str(path)
 
 
-def _open_path(target: str) -> None:
+def _open_path(target: str | Path) -> None:
     """Открыть папку, файл или ссылку средствами Windows (Kit.OpenPath)."""
     if not target:
         return
+    target = str(target)
     try:
         if target.startswith("http") or Path(target).exists():
             os.startfile(target)
@@ -3695,7 +4303,9 @@ def _copy(text: str) -> None:
 def _write_report(state: UiState, kind: str) -> Path:
     """Отчёт «плохо работает»: здоровье, диагноз, журнал и конфиг без секретов."""
     config = state.config.to_dict()
-    for secret in ("lan_password_enc", "lan_password", "proxy_backup"):
+    from .config import SECRET_FIELDS
+
+    for secret in SECRET_FIELDS:
         config.pop(secret, None)
     health = state.health()
     text = [
@@ -3716,8 +4326,15 @@ def _write_report(state: UiState, kind: str) -> Path:
         "Журнал:",
         state.journal.as_text(),
     ]
+    try:
+        events = state.events.lines()
+        if events:
+            text.extend(["", "События с таймингами:", *events])
+    except Exception:  # noqa: BLE001,S110 - старые/тестовые state без EventLog
+        pass
     path = state.data_dir / ("zapret-{}-{}.txt".format(kind, datetime.now().strftime("%Y%m%d-%H%M%S")))
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(text), encoding="utf-8")
     except OSError:
         pass
@@ -3755,4 +4372,3 @@ def _cli() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(_cli())
-

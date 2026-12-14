@@ -41,6 +41,10 @@ class Journal:
     def warn(self, text: str) -> None:
         self.add("warn", text)
 
+    def warning(self, text: str) -> None:
+        """Совместимость со стандартным logging-именем."""
+        self.warn(text)
+
     def error(self, text: str) -> None:
         self.add("error", text)
 

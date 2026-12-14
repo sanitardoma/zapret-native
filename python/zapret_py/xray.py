@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import json
 import os
+import re
 import socket
 import subprocess
 import tempfile
@@ -21,8 +23,12 @@ STATS_PORT = 10085
 
 
 def _b64(text: str) -> str:
-    padded = text.strip() + "=" * (-len(text.strip()) % 4)
-    return base64.urlsafe_b64decode(padded).decode("utf-8", errors="replace")
+    # Убираем мусор до декодирования: иначе будущие версии Python начнут
+    # отвергать или предупреждать на не-base64 символах в чужих ссылках.
+    clean = re.sub(r"[^A-Za-z0-9+/=_-]", "", str(text or "").strip())
+    clean = clean.replace("-", "+").replace("_", "/")
+    clean += "=" * (-len(clean) % 4)
+    return base64.b64decode(clean, validate=False).decode("utf-8", errors="replace")
 
 
 def _stream(network: str, security: str, host: str, path: str = "",
@@ -68,7 +74,64 @@ def _stream(network: str, security: str, host: str, path: str = "",
     return stream
 
 
+def _safe_port(value, default: int = 443) -> int | None:
+    try:
+        port = int(value or default)
+    except (TypeError, ValueError):
+        return None
+    return port if 0 < port < 65536 else None
+
+
+def _url_port(parsed, default: int = 443) -> int | None:
+    try:
+        value = parsed.port
+    except ValueError:
+        return None
+    if value is None:
+        return default
+    return value if 0 < value < 65536 else None
+
+
+def probe_server(server: dict, timeout: float = 1.5) -> dict:
+    """Быстрая проверка доступности VPN-сервера: TCP-соединение и задержка."""
+    started = time.perf_counter()
+    host = str(server.get("host") or "").strip() if isinstance(server, dict) else ""
+    try:
+        port = int(server.get("port") or 443) if isinstance(server, dict) else 0
+    except (TypeError, ValueError):
+        port = 0
+    if not host or not (0 < port < 65536):
+        return {"ok": False, "latency_ms": 0, "error": "не задан адрес или порт",
+                "at": time.time()}
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            latency = int((time.perf_counter() - started) * 1000)
+        return {"ok": True, "latency_ms": latency, "error": "", "at": time.time()}
+    except OSError as error:
+        return {"ok": False, "latency_ms": 0, "error": str(error) or "недоступен",
+                "at": time.time()}
+
+
+def probe_servers(servers: list[dict], timeout: float = 1.5) -> dict[str, dict]:
+    """Проверить все серверы параллельно: имя → результат probe_server."""
+    items = [item for item in servers if isinstance(item, dict)]
+    if not items:
+        return {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(items))) as pool:
+        results = list(pool.map(lambda item: probe_server(item, timeout), items))
+    return {str(item.get("name") or f"сервер {index + 1}"): result
+            for index, (item, result) in enumerate(zip(items, results, strict=True))}
+
+
 def parse_link(link: str) -> dict | None:
+    """Безопасная обёртка: одна битая ссылка возвращает None, не исключение."""
+    try:
+        return _parse_link(link)
+    except Exception:  # noqa: BLE001 - разбор чужой строки не должен ронять импорт
+        return None
+
+
+def _parse_link(link: str) -> dict | None:
     """Разобрать vless://, vmess://, trojan:// или ss:// в нормализованный сервер."""
     raw = str(link or "").strip()
     if not raw:
@@ -78,11 +141,19 @@ def parse_link(link: str) -> dict | None:
             data = json.loads(_b64(raw[8:]))
         except (ValueError, json.JSONDecodeError):
             return None
+        if not isinstance(data, dict):
+            return None
         host = str(data.get("add") or "")
-        port = int(data.get("port") or 443)
+        port = _safe_port(data.get("port"))
+        if port is None:
+            return None
+        try:
+            alter_id = int(data.get("aid") or 0)
+        except (TypeError, ValueError):
+            alter_id = 0
         name = str(data.get("ps") or host)
         return {"name": name, "link": raw, "protocol": "vmess", "host": host, "port": port,
-                "uuid": str(data.get("id") or ""), "alter_id": int(data.get("aid") or 0),
+                "uuid": str(data.get("id") or ""), "alter_id": alter_id,
                 "network": str(data.get("net") or "tcp"), "security": str(data.get("tls") or ""),
                 "sni": str(data.get("sni") or ""), "path": str(data.get("path") or ""),
                 "host_header": str(data.get("host") or "")}
@@ -97,8 +168,11 @@ def parse_link(link: str) -> dict | None:
     path = query.get("path", [""])[0]
     host_header = query.get("host", [""])[0]
     if parsed.scheme == "vless":
+        port = _url_port(parsed)
+        if port is None:
+            return None
         return {"name": name, "link": raw, "protocol": "vless", "host": parsed.hostname or "",
-                "port": int(parsed.port or 443), "uuid": unquote(parsed.username or ""),
+                "port": port, "uuid": unquote(parsed.username or ""),
                 "network": network, "security": security, "sni": sni, "path": path,
                 "host_header": host_header, "flow": query.get("flow", [""])[0],
                 "fp": query.get("fp", [""])[0], "pbk": query.get("pbk", [""])[0],
@@ -106,8 +180,11 @@ def parse_link(link: str) -> dict | None:
                 "alpn": query.get("alpn", [""])[0], "mode": query.get("mode", [""])[0],
                 "header_type": query.get("headerType", [""])[0]}
     if parsed.scheme == "trojan":
+        port = _url_port(parsed)
+        if port is None:
+            return None
         return {"name": name, "link": raw, "protocol": "trojan", "host": parsed.hostname or "",
-                "port": int(parsed.port or 443), "password": unquote(parsed.username or ""),
+                "port": port, "password": unquote(parsed.username or ""),
                 "network": network, "security": security or "tls", "sni": sni, "path": path,
                 "host_header": host_header,
                 "fp": query.get("fp", [""])[0], "pbk": query.get("pbk", [""])[0],
@@ -116,15 +193,17 @@ def parse_link(link: str) -> dict | None:
                 "header_type": query.get("headerType", [""])[0]}
     # Shadowsocks: SIP002 или base64(method:password@host:port)
     if parsed.username and parsed.hostname:
-        credentials = _b64(parsed.username)
+        credentials = _b64(unquote(parsed.username))
         method, _, password = credentials.partition(":")
-        host, port = parsed.hostname, int(parsed.port or 8388)
+        host, port = parsed.hostname, _url_port(parsed, 8388)
     else:
-        decoded = _b64(parsed.netloc)
+        decoded = _b64(unquote(parsed.netloc))
         method, _, rest = decoded.partition(":")
         password, _, address = rest.partition("@")
         host, _, port_text = address.rpartition(":")
-        port = int(port_text or 8388)
+        port = _safe_port(port_text, 8388)
+    if not host or port is None:
+        return None
     return {"name": name, "link": raw, "protocol": "ss", "host": host, "port": port,
             "method": method, "password": password, "network": "tcp", "security": ""}
 
@@ -137,7 +216,7 @@ def parse_subscription(text: str) -> list[dict]:
     if "://" not in content:
         try:
             content = _b64(content)
-        except ValueError:
+        except Exception:  # noqa: BLE001 - не base64 и не ссылки
             return []
     result = []
     for line in content.replace("\r", "\n").split("\n"):
@@ -154,12 +233,22 @@ def fetch_subscription(url: str, timeout: float = 15.0) -> tuple[list[dict], str
             body = response.read().decode("utf-8", errors="replace")
     except Exception as error:  # noqa: BLE001
         return [], str(error)
-    servers = parse_subscription(body)
+    try:
+        servers = parse_subscription(body)
+    except Exception as error:  # noqa: BLE001 - битая подписка не роняет задачу
+        return [], str(error)
     return servers, "" if servers else "в подписке нет ссылок"
 
 
-def build_config(server: dict, port: int = DEFAULT_PORT) -> dict:
-    """Конфиг Xray: SOCKS5 на localhost + выбранный outbound."""
+def build_config(server: dict, port: int = DEFAULT_PORT, *,
+                 split_by_refilter: bool = False) -> dict:
+    """Конфиг Xray: SOCKS5 на localhost + выбранный outbound.
+
+    ``split_by_refilter=True`` включает сплит: домены из списка Re:filter идут
+    через VPN-outbound ``proxy``, остальной трафик — напрямую (``direct``).
+    Без файла списка/при выключенном тумблере поведение прежнее — весь трафик
+    через VPN.
+    """
     host = str(server.get("host") or "")
     server_port = int(server.get("port") or 443)
     protocol = str(server.get("protocol") or "vless")
@@ -193,21 +282,42 @@ def build_config(server: dict, port: int = DEFAULT_PORT) -> dict:
         outbound = {"protocol": "shadowsocks", "settings": {"servers": [{
             "address": host, "port": server_port, "method": server.get("method", "aes-256-gcm"),
             "password": server.get("password", "")}]}, "streamSettings": stream}
+    outbound = {"tag": "proxy", **outbound}
+    socks_inbound: dict = {
+        "port": port, "listen": "127.0.0.1", "protocol": "socks",
+        "settings": {"auth": "noauth", "udp": True},
+    }
+    rules = [{"type": "field", "inboundTag": ["api"], "outboundTag": "api"}]
+    if split_by_refilter:
+        # Клиенты часто присылают в SOCKS уже IP, а не имя: сниффинг домена
+        # нужен, чтобы правило списка всё равно сработало. routeOnly не меняет
+        # адрес назначения, только помогает маршрутизации.
+        socks_inbound["sniffing"] = {
+            "enabled": True, "destOverride": ["http", "tls", "quic"],
+            "routeOnly": True,
+        }
+        from . import refilter
+
+        rules.extend([
+            {"type": "field", "domain": [refilter.route_rule()],
+             "outboundTag": "proxy"},
+            {"type": "field", "network": "tcp,udp", "outboundTag": "direct"},
+        ])
     return {
         "log": {"loglevel": "warning"},
         "api": {"tag": "api", "services": ["StatsService"]},
         "stats": {},
         "policy": {"system": {"statsInboundUplink": True,
-                              "statsInboundDownlink": True}},
+                              "statsInboundDownlink": True,
+                              "statsOutboundUplink": True,
+                              "statsOutboundDownlink": True}},
         "inbounds": [
-            {"port": port, "listen": "127.0.0.1", "protocol": "socks",
-             "settings": {"auth": "noauth", "udp": True}},
+            socks_inbound,
             {"listen": "127.0.0.1", "port": STATS_PORT, "protocol": "dokodemo-door",
              "settings": {"address": "127.0.0.1"}, "tag": "api"},
         ],
         "outbounds": [outbound, {"protocol": "freedom", "tag": "direct"}],
-        "routing": {"rules": [{"type": "field", "inboundTag": ["api"],
-                               "outboundTag": "api"}]},
+        "routing": {"rules": rules},
     }
 
 
@@ -216,7 +326,7 @@ class XrayClient:
         self.config = config
         self.journal = journal
         self.data_dir = Path(data_dir) / "xray"
-        self._process = None
+        self._process: subprocess.Popen[bytes] | None = None
 
     @property
     def exe_path(self) -> str:
@@ -280,9 +390,33 @@ class XrayClient:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         config_path = self.data_dir / "config.json"
         port = int(getattr(self.config, "xray_port", DEFAULT_PORT) or DEFAULT_PORT)
-        config_path.write_text(json.dumps(build_config(server, port), ensure_ascii=False, indent=2),
-                               encoding="utf-8")
-        ok, message = self.test_config(str(config_path))
+        if self.probe(0.2):
+            return False, (
+                f"порт 127.0.0.1:{port} уже занят (возможно, остался старый Xray) — "
+                "остановите его или укажите другой порт"
+            )
+        split = False
+        if bool(getattr(self.config, "blocked_list_enabled", True)):
+            try:
+                from . import refilter
+
+                # Только проверка уже скачанного файла: скачивание — отдельной
+                # кнопкой, чтобы запуск VPN не блокировался сетью.
+                split = refilter.ensure(self.data_dir.parent, auto_download=False) is not None
+            except Exception as error:  # noqa: BLE001 - список не критичен для запуска
+                self.journal.warn("Re:filter: список не проверен: " + str(error))
+                split = False
+        env = dict(os.environ)
+        if split:
+            env["XRAY_LOCATION_ASSET"] = str(self.data_dir)
+        else:
+            env = None  # type: ignore[assignment]
+        config_path.write_text(
+            json.dumps(build_config(server, port, split_by_refilter=split),
+                       ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        ok, message = self.test_config(str(config_path), env=env)
         if not ok:
             return False, "конфиг Xray отклонён: " + message
         flags = 0x08000000 if os.name == "nt" else 0
@@ -290,20 +424,76 @@ class XrayClient:
             self._process = subprocess.Popen(
                 [exe, "run", "-c", str(config_path)], creationflags=flags,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env=env,
             )
         except OSError as error:
             return False, str(error)
         for _ in range(16):
+            # Сначала живой ли наш процесс: чужой/осиротевший слушатель на
+            # порту не должен выдаваться за успешный запуск нового Xray.
+            if self._process is None or self._process.poll() is not None:
+                self._process = None
+                return False, "Xray завершился при запуске"
             if self.probe(0.4):
                 self.journal.info(f"Xray запущен: SOCKS5 127.0.0.1:{port}")
+                if split:
+                    self.journal.info(
+                        "Xray: маршрутизация по списку Re:filter — домены списка через VPN, "
+                        "остальное напрямую"
+                    )
                 return True, ""
-            if self._process.poll() is not None:
-                return False, "Xray завершился при запуске"
             time.sleep(0.5)
         self.stop()
         return False, "Xray не открыл SOCKS-порт"
 
-    def test_config(self, path: str) -> tuple[bool, str]:
+    def start_with_failover(self, server: dict | None = None) -> tuple[bool, str]:
+        """Запустить Xray, при недоступном сервере перебрать резервные."""
+        servers = [item for item in (getattr(self.config, "servers", None) or [])
+                   if isinstance(item, dict)]
+        preferred = server or self._server()
+        if not bool(getattr(self.config, "xray_auto_failover", True)):
+            return self.start(preferred)
+        ordered: list[dict] = []
+        if preferred is not None:
+            ordered.append(preferred)
+        health = getattr(self.config, "xray_health", None)
+        health = health if isinstance(health, dict) else {}
+
+        def priority(item: dict) -> tuple[int, int]:
+            entry = health.get(str(item.get("name") or ""))
+            if isinstance(entry, dict) and "ok" in entry:
+                return (0 if entry.get("ok") else 2,
+                        int(entry.get("latency_ms") or 9999))
+            return 1, 9999
+
+        preferred_name = str(preferred.get("name") or "") if preferred else ""
+        rest = [item for item in servers
+                if str(item.get("name") or "") != preferred_name]
+        rest.sort(key=priority)
+        ordered.extend(rest)
+        if not ordered:
+            return False, "не выбран сервер Xray"
+        errors: list[str] = []
+        for index, candidate in enumerate(ordered):
+            name = str(candidate.get("name") or f"сервер {index + 1}")
+            # При нескольких серверах сначала быстро проверяем TCP, чтобы не
+            # ждать 8 секунд запуска заведомо мёртвого кандидата. Единственный
+            # сервер запускаем как обычно — probe мог быть заблокирован DPI.
+            if len(ordered) > 1:
+                probe = probe_server(candidate, timeout=1.2)
+                health[name] = probe
+                self.config.xray_health = health
+                if not probe.get("ok"):
+                    errors.append(f"{name}: {probe.get('error') or 'недоступен'}")
+                    continue
+            ok, error = self.start(candidate)
+            if ok:
+                self.config.xray_server = name
+                return True, ""
+            errors.append(f"{name}: {error}")
+        return False, "; ".join(errors) or "не удалось запустить Xray"
+
+    def test_config(self, path: str, env: dict | None = None) -> tuple[bool, str]:
         """`xray -test`: проверка конфига до запуска (без окна консоли)."""
         exe = self.exe_path
         if not exe:
@@ -312,8 +502,8 @@ class XrayClient:
 
         try:
             completed = winproc.run_hidden([exe, "run", "-test", "-c", path],
-                                           timeout=30)
-        except (OSError, ValueError) as error:
+                                           timeout=30, env=env)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
             return True, str(error)
         output = ((completed.stdout or b"") + (completed.stderr or b"")).decode(
             "utf-8", "replace")
@@ -332,7 +522,7 @@ class XrayClient:
             completed = winproc.run_hidden(
                 [exe, "api", "statsquery", "--server=127.0.0.1:10085",
                  "-pattern", ""], timeout=10)
-        except (OSError, ValueError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             return {}
         text = ((completed.stdout or b"") + (completed.stderr or b"")).decode(
             "utf-8", "replace")

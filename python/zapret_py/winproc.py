@@ -22,6 +22,7 @@ from ctypes import wintypes
 CREATE_NO_WINDOW = 0x08000000
 TH32CS_SNAPPROCESS = 0x00000002
 PROCESS_TERMINATE = 0x0001
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 MAX_PATH = 260
 
 
@@ -135,8 +136,25 @@ def process_ids(names) -> dict[str, list[int]]:
     return result
 
 
-def terminate(pid: int) -> bool:
-    """Завершить процесс по идентификатору без taskkill (и без окна консоли)."""
+def _normalize_names(names) -> set[str]:
+    if isinstance(names, str):
+        names = (names,)
+    return {
+        str(name).replace("/", "\\").rsplit("\\", 1)[-1].lower()
+        for name in names
+        if str(name or "").strip()
+    }
+
+
+def terminate(pid: int, expected_names=None) -> bool:
+    """Завершить процесс по идентификатору без taskkill (и без окна консоли).
+
+    Если передан ``expected_names``, имя проверяется через тот же handle, по
+    которому затем вызывается TerminateProcess. Между снимком PID и открытием
+    процесса Windows мог переиспользовать PID, и старый код убивал уже чужой
+    процесс; удерживаемый handle гарантирует, что имя и завершение относятся к
+    одному и тому же объекту процесса.
+    """
     if os.name != "nt" or not pid:
         return False
     kernel32 = _kernel32()
@@ -144,10 +162,31 @@ def terminate(pid: int) -> bool:
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, wintypes.UINT]
     kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-    handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, int(pid))
+    wanted = _normalize_names(expected_names) if expected_names is not None else set()
+    if expected_names is not None and not wanted:
+        return False
+    access = PROCESS_TERMINATE
+    if wanted:
+        access |= PROCESS_QUERY_LIMITED_INFORMATION
+    handle = kernel32.OpenProcess(access, False, int(pid))
     if not handle:
         return False
     try:
+        if wanted:
+            kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+            kernel32.QueryFullProcessImageNameW.argtypes = [
+                ctypes.c_void_p, wintypes.DWORD, wintypes.LPWSTR,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            size = wintypes.DWORD(32768)
+            buffer = ctypes.create_unicode_buffer(size.value)
+            if not kernel32.QueryFullProcessImageNameW(
+                handle, 0, buffer, ctypes.byref(size)
+            ):
+                return False
+            actual = buffer.value.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+            if actual not in wanted:
+                return False
         return bool(kernel32.TerminateProcess(handle, 1))
     finally:
         kernel32.CloseHandle(handle)
@@ -155,11 +194,12 @@ def terminate(pid: int) -> bool:
 
 def terminate_names(names) -> int:
     """Завершить все процессы с указанными именами, вернуть их число."""
-    found = process_ids([str(name) for name in names])
+    wanted = [str(name) for name in names]
+    found = process_ids(wanted)
     count = 0
     for pids in found.values():
         for pid in pids:
-            if terminate(pid):
+            if terminate(pid, expected_names=wanted):
                 count += 1
     return count
 

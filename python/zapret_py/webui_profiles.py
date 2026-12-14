@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 from . import webui_kit as k
 
 # Каталог профилей — Model.cs (Profiles.All).
@@ -329,11 +331,15 @@ def _xray_servers(state, names: list[str]) -> str:
     rows = []
     for name in names:
         on = name == active
+        health = state.xray_health_for(name)
+        status_note = "выбран" if on else "нажмите, чтобы выбрать"
+        if health:
+            status_note += " · " + health
         rows.append(k.el(
             k.dot("on" if on else "off")
             + k.el(
                 f'<span class="vpn-row__name">{k.esc(name)}</span>'
-                f'<span class="inline-note">{"выбран" if on else "нажмите, чтобы выбрать"}</span>',
+                f'<span class="inline-note">{k.esc(status_note)}</span>',
                 cls="vpn-row__meta"),
             cls="vpn-row is-clickable",
             tag="button",
@@ -350,6 +356,9 @@ def _xray_card(state) -> str:
     port = int(getattr(state.config, "xray_port", 10818) or 10818)
     state_text = (f"SOCKS5 127.0.0.1:{port} · " + ("подключён" if running else "остановлен")
                   + (f" · серверов {len(names)}" if names else " · серверов пока нет"))
+    checked = float(getattr(state.config, "xray_health_checked_at", 0) or 0)
+    if checked and names:
+        state_text += " · проверка " + datetime.fromtimestamp(checked).strftime("%H:%M")
 
     field = k.text_input(
         "xray_link_input",
@@ -367,6 +376,11 @@ def _xray_card(state) -> str:
                                 a=k.act("xray_toggle")))
     else:
         buttons.append(k.button("Скачать ядро", a=k.act("xray_download")))
+    if names:
+        buttons.append(k.button("Проверить серверы", small=True, a=k.act("xray_health")))
+    if str(getattr(state.config, "xray_subscription_url", "") or ""):
+        buttons.append(k.button("Обновить подписку", small=True,
+                                a=k.act("xray_subscription_update")))
     # Список серверов ниже кликабельный: отдельная кнопка «Сменить сервер» не нужна.
 
     return k.card(
@@ -375,8 +389,17 @@ def _xray_card(state) -> str:
         'на подписку — серверы добавятся в список ниже.</p>',
         field,
         k.toolbar(*buttons),
+        k.row(8,
+              k.switch("Автопереключение при падении сервера",
+                       on=bool(getattr(state.config, "xray_auto_failover", True)),
+                       a=k.act("cfg_bool", "xray_auto_failover")),
+              k.switch("Автообновление подписки",
+                       on=bool(getattr(state.config, "xray_auto_update_subscriptions", True)),
+                       a=k.act("cfg_bool", "xray_auto_update_subscriptions"))),
         f'<p class="inline-note" data-k="xrayState">{k.esc(state_text)}</p>',
         '<div class="muted" data-k="job_xray"></div>',
+        '<div class="muted" data-k="job_xray_health"></div>',
+        '<div class="muted" data-k="job_xray_sub"></div>',
         '<div class="progress"><div class="progress__bar" data-k="job_xrayBar" style="width:0%"></div></div>',
         _xray_servers(state, names),
         cls="vpn-import")

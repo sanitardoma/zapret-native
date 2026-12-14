@@ -193,8 +193,8 @@ def test_diagnostics_shows_vpn_client(tmp_path: Path) -> None:
     assert "Порт VPN" in page
 
 
-def test_tun_uses_universal_vpn(tmp_path: Path, monkeypatch) -> None:
-    """TUN берёт SOCKS-порт из выбранного VPN, а не только из INCY/Xray."""
+def test_tun_refuses_custom_vpn_without_known_server(tmp_path: Path, monkeypatch) -> None:
+    """Без адреса VPN-сервера anti-loop /32 не построить — TUN не запускаем."""
     from zapret_py import tun
 
     state = make_state(tmp_path)
@@ -214,5 +214,31 @@ def test_tun_uses_universal_vpn(tmp_path: Path, monkeypatch) -> None:
     api = webui.Api(state)
     result = api.call("tun_toggle")
     assert "error" not in result
-    assert called.get("socks_port") == 10809
-    assert called.get("server_host") == ""
+    assert called == {}
+    assert any("TUN" in text for _stamp, _level, text in state.journal_rows())
+
+
+def test_tun_uses_universal_vpn_for_xray(tmp_path: Path, monkeypatch) -> None:
+    """Для Xray TUN берёт SOCKS-порт и адрес выбранного сервера."""
+    from zapret_py import tun
+
+    state = make_state(tmp_path)
+    monkeypatch.setattr(type(state), "elevated", property(lambda self: True))
+    state.config.servers = [{"name": "A", "host": "vpn.example", "port": 443}]
+    state.config.xray_server = "A"
+    called: dict = {}
+
+    def fake_start(root, socks_port=0, server_host="", elevated=False, journal=None):
+        called.update(socks_port=socks_port, server_host=server_host)
+        return {"ok": True, "message": "ok"}
+
+    monkeypatch.setattr(tun, "start", fake_start)
+    state._cache["vpn_info"] = (time.monotonic(), {
+        "mode": "auto", "provider": "Xray", "host": "127.0.0.1", "port": 10818,
+        "kind": "socks5", "running": True, "reachable": True, "source": "xray",
+        "note": "", "latency_ms": 1.0, "exe": "", "pid": 0,
+    })
+    api = webui.Api(state)
+    result = api.call("tun_toggle")
+    assert "error" not in result
+    assert called == {"socks_port": 10818, "server_host": "vpn.example"}

@@ -90,9 +90,12 @@ class ConfigHistory:
                 pass
 
     def restore(self, snapshot: Snapshot, config_path: Path) -> None:
+        import os
         import shutil
 
-        shutil.copyfile(snapshot.path, config_path)
+        temporary = config_path.with_name(config_path.name + ".restore.tmp")
+        shutil.copyfile(snapshot.path, temporary)
+        os.replace(temporary, config_path)
 
     @staticmethod
     def diff(snapshot: Path, current: Path) -> str:

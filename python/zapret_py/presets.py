@@ -185,9 +185,9 @@ def parse(zapret_dir: str | Path, preset: str) -> PresetCommand:
     args = joined[index + len(exe_name) :].strip()
     args = args.lstrip('" ')
     args = _cut_pipe(args)
-    args, error = _expand(args, directory, _variables_for(directory))
-    if error:
-        return PresetCommand(error=error)
+    args, expand_error = _expand(args, directory, _variables_for(directory))
+    if expand_error:
+        return PresetCommand(error=expand_error)
     exe = directory / "bin" / exe_name
     if not exe.is_file():
         return PresetCommand(error=f"не найден {exe_name}")

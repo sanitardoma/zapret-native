@@ -184,7 +184,7 @@ class TelegramBridge:
                 except OSError:
                     pass
         for pid in self._find_processes():
-            terminate(pid)
+            terminate(pid, expected_names=("TgWsProxy_windows.exe",))
         self.journal.info("tg-ws-proxy остановлен")
 
     def open_link(self) -> bool:

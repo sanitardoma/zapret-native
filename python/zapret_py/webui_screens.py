@@ -114,6 +114,34 @@ def _node_rate(item, *, measured: bool = True, key: str = "") -> str:
     return (f'<div class="map-node__metrics"><span data-k="{key}">{k.esc(line)}</span></div>')
 
 
+def outbound_text(rates: dict) -> str:
+    """Строка «VPN ↓ … · напрямую ↓ …» из счётчиков Xray по outbound-тегам."""
+    from . import traffic
+
+    outbounds = rates.get("outbounds") or {}
+    parts = []
+    for tag, label in (("proxy", "VPN"), ("direct", "напрямую")):
+        item = outbounds.get(tag)
+        if isinstance(item, dict):
+            parts.append(
+                f"{label} ↓ {traffic.format_rate(item.get('in'))} "
+                f"↑ {traffic.format_rate(item.get('out'))}"
+            )
+    return " · ".join(parts)
+
+
+def _tun_chip(state, tun: dict) -> str:
+    block = state.tun_block_reason if hasattr(state, "tun_block_reason") else ""
+    enabled = bool(tun.get("enabled"))
+    return _map_chip(
+        "tun", "Выключить TUN" if enabled else "Включить TUN",
+        active=enabled, a=k.act("tun_toggle"),
+        disabled=not tun.get("available") or (not enabled and bool(block)),
+        hint=str(tun.get("reason") or block or
+                 "TUN недоступен: установите tun2socks в Настройки → Компоненты"),
+    )
+
+
 def _metrics(mbps: float, ping: int = 0) -> str:
     lines = []
     rate = _rate_text(mbps)
@@ -196,7 +224,9 @@ def _diagram(state) -> str:
                 f'<div class="map-node__meta">{k.esc(state.vpn_provider or "VPN")}</div>'
                 + _node_rate(rates.get("vpn") or {},
                              measured=bool((rates.get("vpn") or {}).get("available")),
-                             key="rateVpn"))
+                             key="rateVpn")
+                + f'<div class="map-node__meta" data-k="rateOutbounds">'
+                  f'{k.esc(outbound_text(rates))}</div>')
     tg_body = (f'<div class="map-node__main">{"порт 127.0.0.1:" + str(state.tg_port) if tg else "остановлен"}</div>'
                '<div class="map-node__meta">локальный MTProto-мост</div>')
     if tun.get("running"):
@@ -212,7 +242,7 @@ def _diagram(state) -> str:
     # Включённые профили — чипы внутри узлов и карточки в колонке адресатов.
     from .webui_profiles import PROFILES
 
-    chip_rows = {"zapret": [], "vpn": [], "tun": []}
+    chip_rows: dict[str, list[str]] = {"zapret": [], "vpn": [], "tun": []}
     for profile_id, title, _text, badge, _needs_vpn, _default in PROFILES:
         if not state.profile_on(profile_id):
             continue
@@ -223,7 +253,7 @@ def _diagram(state) -> str:
             f'{k.icon({"zapret": "zap", "vpn": "lock", "tun": "route"}[owner])}</span>'
             f'<span class="map-profile__name">{k.esc(title)}</span></span>')
 
-    dests = {"direct": [], "zapret": [], "vpn": [], "tgws": []}
+    dests: dict[str, list[str]] = {"direct": [], "zapret": [], "vpn": [], "tgws": []}
     dests["direct"].append(_map_dest("Остальные сайты", owner="direct",
                                      status_word="доступно" if direct_active else "напрямую",
                                      tone="ok" if direct_active else "",
@@ -288,11 +318,7 @@ def _diagram(state) -> str:
                     active=tg, muted=not tg, body=tg_body)
         + dests_html("tgws")
         + '<div class="map-tun-panel">'
-        + _map_chip("tun", "Выключить TUN" if tun.get("enabled") else "Включить TUN",
-                    active=bool(tun.get("enabled")), a=k.act("tun_toggle"),
-                    disabled=not tun.get("available"),
-                    hint=str(tun.get("reason") or "TUN недоступен: установите "
-                                                  "tun2socks в Настройки → Компоненты"))
+        + _tun_chip(state, tun)
         + '<span class="map-tun-panel__hint">TUN выключает zapret</span></div>'
         + _map_node("tun", "route", "TUN",
                     dot_kind="on" if tun.get("running") else "off",
@@ -398,6 +424,13 @@ def _scan_card(state) -> str:
     for row in scan.results:
         best = scan.best and row.preset.lower() == scan.best.lower()
         ok_text = f"{row.ok} из {row.total}" if row.total else "—"
+        failed = [
+            f"{item.get('name') or '?'}: {item.get('cause') or 'сеть'}"
+            for item in row.checks
+            if not item.get("ok")
+        ]
+        if failed:
+            ok_text += " · провал: " + ", ".join(failed[:3])
         ping_text = f"{row.ping} мс" if row.ok else "—"
         speed_text = f"{row.mbps:.1f} Мбит/с" if row.mbps else ""
         rows.append(
@@ -420,6 +453,9 @@ def _scan_card(state) -> str:
         '<div class="progress"><div class="progress__bar" data-k="scanBar" '
         f'style="width:{scan.percent()}%"></div></div>',
         f'<div data-k="scanBest">{k.esc(scan.best_text())}</div>',
+        (f'<div class="muted" data-k="scanTrend">'
+         f'{k.esc(state.scan_trend_text(scan.best))}</div>'
+         if scan.best and hasattr(state, "scan_trend_text") else ""),
         results,
         k.actions(k.button("Подобрать и включить", primary=True, a=k.act("start_scan"),
                            k="scanButtonText"), cancel),

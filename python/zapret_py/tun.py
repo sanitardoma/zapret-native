@@ -12,8 +12,10 @@ from __future__ import annotations
 import ctypes
 import json
 import socket
+import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 from . import winproc
 
@@ -70,7 +72,7 @@ def _run(arguments: list[str], timeout: int = 20) -> tuple[int, str]:
     """Скрытый вызов консольной утилиты: код возврата и объединённый вывод."""
     try:
         completed = winproc.run_hidden(arguments, timeout=timeout)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         return 1, str(error)
     output = (completed.stdout or b"") + (completed.stderr or b"")
     return int(completed.returncode or 0), output.decode("utf-8", "replace")
@@ -201,7 +203,7 @@ def _cleanup(root: Path, state: dict) -> None:
     """Снимает всё, что поднял start(): маршруты, DNS, процесс, адаптер."""
     pid = int(state.get("pid") or 0)
     if pid:
-        winproc.terminate(pid)
+        winproc.terminate(pid, expected_names=("tun2socks.exe",))
         deadline = time.monotonic() + STOP_WAIT
         while time.monotonic() < deadline and _alive(pid):
             time.sleep(0.3)
@@ -233,6 +235,17 @@ def start(root: Path, *, socks_port: int, server_host: str = "",
         return {"ok": False, "message": "TUN требует прав администратора"}
     if bool(_load_state(root).get("enabled")) and status(root)["running"]:
         return {"ok": True, "message": "уже включён", "status": status(root)}
+    raw_hosts = [part.strip() for part in str(server_host or "").replace(";", ",").split(",")
+                 if part.strip()]
+    if not raw_hosts:
+        return {
+            "ok": False,
+            "message": (
+                "TUN не включён: неизвестен адрес VPN-сервера. Без anti-loop /32 "
+                "трафик VPN-клиента ушёл бы в собственный туннель. Используйте Xray "
+                "(адрес берётся из выбранного сервера) или подключите VPN через Xray."
+            ),
+        }
     exe, _dll = engine(root)
     gateway = physical_gateway()
     if not gateway["alias"] or not gateway["gateway"]:
@@ -241,6 +254,20 @@ def start(root: Path, *, socks_port: int, server_host: str = "",
     # Старые хвосты (адаптер после падения) убираем до старта.
     if _adapter_exists():
         _cleanup(root, _load_state(root))
+
+    # Адрес VPN-сервера резолвим ДО смены DNS и default-route: после неё
+    # запрос уже ушёл бы в туннель, которому нужен тот же адрес.
+    resolved_hosts: list[str] = []
+    for host in raw_hosts[:4]:
+        for ip in resolve_host(host):
+            if ip not in resolved_hosts:
+                resolved_hosts.append(ip)
+    resolved_hosts = resolved_hosts[:8]
+    if not resolved_hosts:
+        return {
+            "ok": False,
+            "message": f"не удалось разрешить VPN-сервер {server_host} — TUN не включён",
+        }
 
     Path(root).mkdir(parents=True, exist_ok=True)
     try:
@@ -255,10 +282,12 @@ def start(root: Path, *, socks_port: int, server_host: str = "",
     except OSError as error:
         return {"ok": False, "message": f"tun2socks не запустился: {error}"}
 
-    state = {"enabled": True, "pid": int(getattr(process, "pid", 0)),
-             "adapter": ADAPTER, "address": ADDRESS, "server": server_host,
-             "gateway": gateway, "anti_loop": [], "started_at": time.time(),
-             "error": ""}
+    state: dict[str, Any] = {
+        "enabled": True, "pid": int(getattr(process, "pid", 0)),
+        "adapter": ADAPTER, "address": ADDRESS, "server": server_host,
+        "gateway": gateway, "anti_loop": [], "started_at": time.time(),
+        "error": "",
+    }
     _save_state(root, state)
 
     failure = ""
@@ -274,17 +303,22 @@ def start(root: Path, *, socks_port: int, server_host: str = "",
                f"address={DNS}", "register=none", "validate=no")
         state["dns_changed"] = True
     if not failure:
-        ok, out = _add_route(DEFAULT_PREFIX, ADAPTER, ADDRESS)
-        if not ok:
-            failure = "не добавить маршрут по умолчанию: " + out
-    if not failure:
-        for ip in resolve_host(server_host)[:4]:
+        # Anti-loop /32 добавляем ДО default-route: иначе трафик до сервера
+        # VPN на мгновение ушёл бы в собственный туннель.
+        for ip in resolved_hosts:
             prefix = f"{ip}/32"
             ok, _out = _add_route(prefix, gateway["alias"], gateway["gateway"])
             if ok:
                 state["anti_loop"].append({"prefix": prefix,
                                            "alias": gateway["alias"],
                                            "gateway": gateway["gateway"]})
+        if resolved_hosts and not state["anti_loop"]:
+            failure = "не удалось добавить anti-loop маршрут для VPN-сервера"
+    if not failure:
+        ok, out = _add_route(DEFAULT_PREFIX, ADAPTER, ADDRESS)
+        if not ok:
+            failure = "не добавить маршрут по умолчанию: " + out
+    if not failure:
         _save_state(root, state)
     if handle is not None:
         handle.close()

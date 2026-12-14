@@ -10,6 +10,64 @@ from pathlib import Path
 from typing import Any
 
 UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/sanitardoma/zapret-native/main/update-manifest-python.json"
+CURRENT_CONFIG_VERSION = 5
+#: Поля config.json, которые не должны лежать на диске открытым текстом.
+SECRET_FIELDS = (
+    "servers", "xray_link_input", "xray_subscription_url", "tg_link",
+    "vpn_args", "lan_password", "lan_password_enc", "proxy_backup",
+)
+SECRET_ENTROPY = "ZapretPy.config"
+
+
+def seal_config_secrets(data: dict) -> dict:
+    """Упаковать секретные поля в DPAPI-блок ``secret_box`` (если DPAPI доступен)."""
+    from . import dpapi
+
+    result = dict(data)
+    values: dict[str, Any] = {}
+    for key in SECRET_FIELDS:
+        if key in result:
+            value = result.pop(key)
+            if value not in (None, "", [], {}):
+                values[key] = value
+    if not values:
+        return result
+    try:
+        raw = json.dumps(values, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return dict(data)
+    encrypted = dpapi.protect(raw, entropy=SECRET_ENTROPY)
+    if not encrypted:
+        # DPAPI недоступен: лучше открытый конфиг, чем потерянные ссылки.
+        result.update(values)
+        return result
+    result["secret_box"] = {"v": 1, "alg": "dpapi", "data": encrypted}
+    return result
+
+
+def open_config_secrets(data: dict) -> tuple[dict, str]:
+    """Распаковать ``secret_box``; вернуть (данные, ошибка расшифровки)."""
+    result = dict(data)
+    box = result.pop("secret_box", None)
+    if box is None:
+        return result, ""
+    if not isinstance(box, dict) or not box.get("data"):
+        return result, "повреждён блок секретов secret_box"
+    from . import dpapi
+
+    raw = dpapi.unprotect(str(box.get("data") or ""), entropy=SECRET_ENTROPY)
+    if not raw:
+        return result, "не удалось расшифровать секреты (DPAPI)"
+    try:
+        values = json.loads(raw)
+    except ValueError:
+        return result, "повреждены расшифрованные секреты"
+    if not isinstance(values, dict):
+        return result, "повреждены расшифрованные секреты"
+    for key, value in values.items():
+        if key in SECRET_FIELDS:
+            result[key] = value
+    return result, ""
 
 DEFAULT_TARGETS = [
     {"name": "YouTube", "url": "https://www.youtube.com/generate_204", "kind": "http"},
@@ -95,7 +153,7 @@ class Config:
     last_ok_count: int = 0
     last_stability: float = 0.0
     lang: str = "ru"
-    config_version: int = 4
+    config_version: int = CURRENT_CONFIG_VERSION
     mode: str = "dpi"
     scenario: str = "auto"
     theme: str = "dark"
@@ -104,6 +162,8 @@ class Config:
     window_height: int = 780
     speed_history: list[dict[str, Any]] = field(default_factory=list)
     scan_history: list[dict[str, Any]] = field(default_factory=list)
+    # Результаты подборов по отпечатку сети: fingerprint → preset → статистика/тренд.
+    scan_stats: dict[str, Any] = field(default_factory=dict)
     health_days: list[dict[str, Any]] = field(default_factory=list)
     best_presets: dict[str, str] = field(default_factory=dict)
     restart_discord_on_switch: bool = True
@@ -179,7 +239,21 @@ class Config:
     xray_link_input: str = ""
     xray_server: str = ""
     xray_auto_start: bool = False
+    # Здоровье серверов и автопереключение.
+    xray_health: dict[str, Any] = field(default_factory=dict)
+    xray_health_checked_at: float = 0.0
+    xray_health_watch: bool = True
+    xray_health_interval_minutes: int = 5
+    xray_auto_failover: bool = True
+    # Автообновление Xray-подписки.
+    xray_subscription_url: str = ""
+    xray_subscription_updated_at: float = 0.0
+    xray_subscription_tried_at: float = 0.0
+    xray_auto_update_subscriptions: bool = True
+    xray_subscription_interval_hours: int = 24
     blocked_list_enabled: bool = True
+    refilter_auto_update: bool = True
+    refilter_update_interval_hours: int = 24
     tun_engine: str = ""
     tun_dns: str = "8.8.8.8"
     tun_bypass_subnets: list[str] = field(default_factory=list)
@@ -201,7 +275,7 @@ class Config:
         self.speed_watch_minutes = _as_int(self.speed_watch_minutes, 30)
         self.speed_watch_min_mbps = _as_int(self.speed_watch_min_mbps, 20)
         self.last_speed_mbps = _as_int(self.last_speed_mbps, 0)
-        self.config_version = _as_int(self.config_version, 4)
+        self.config_version = _as_int(self.config_version, CURRENT_CONFIG_VERSION)
         self.incy_port = _as_int(self.incy_port, 10808)
         if str(self.vpn_provider).lower() not in {"auto", "xray", "incy", "custom"}:
             self.vpn_provider = "auto"
@@ -238,33 +312,51 @@ class ConfigStore:
             path = config_path()
         self.path = Path(path)
         self._lock = threading.Lock()
+        self._main_unreadable = False
+        self.last_secret_error = ""
+        self.migrations: list[str] = []
+
+    @staticmethod
+    def _read_json_result(path: Path, attempts: int = 6) -> tuple[dict | None, str]:
+        """(данные, статус): ok | missing | invalid | unreadable.
+
+        Важно различать «файла нет/он повреждён» и «файл занят или нет прав»:
+        во втором случае молча возвращать Config() нельзя — следующее
+        автосохранение затрёт актуальные настройки.
+        """
+        for attempt in range(attempts):
+            try:
+                text = path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return None, "missing"
+            except OSError:
+                if attempt + 1 < attempts:
+                    time.sleep(0.02 * (attempt + 1))
+                continue
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError:
+                if attempt + 1 < attempts:
+                    time.sleep(0.02 * (attempt + 1))
+                    continue
+                return None, "invalid"
+            if isinstance(data, dict):
+                return data, "ok"
+            if attempt + 1 < attempts:
+                time.sleep(0.02 * (attempt + 1))
+                continue
+            return None, "invalid"
+        return None, "unreadable"
 
     @staticmethod
     def _read_json(path: Path, attempts: int = 6) -> dict | None:
-        """Прочитать JSON с повторами: на Windows файл бывает занят заменой.
+        """Совместимая обёртка: только данные, без статуса."""
+        data, _status = ConfigStore._read_json_result(path, attempts)
+        return data
 
-        Возвращает ``None``, если файла нет или он так и не прочитался.
-        Раньше при редкой гонке load() тихо отдавал конфиг по умолчанию, и
-        приложение могло перезаписать пользовательские настройки.
-        """
-        if not path.exists():
-            return None
-        for attempt in range(attempts):
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                time.sleep(0.02 * (attempt + 1))
-                continue
-            return data if isinstance(data, dict) else None
-        return None
-
-    def load(self) -> Config:
-        data = self._read_json(self.path)
-        if data is None:
-            # Резервная копия: пишется перед каждой заменой конфига.
-            data = self._read_json(self.path.with_suffix(".json.bak"), attempts=2)
-        if data is None:
-            return Config()
+    def _config_from(self, data: dict) -> Config:
+        data, secret_error = open_config_secrets(data)
+        self.last_secret_error = secret_error
         known = {field_name for field_name in Config.__dataclass_fields__}
         filtered = {key: value for key, value in data.items() if key in known}
         try:
@@ -276,22 +368,56 @@ class ConfigStore:
             config.update_manifest_url = UPDATE_MANIFEST_URL
         return config
 
+    def load(self) -> Config:
+        self.migrations = []
+        data, status = self._read_json_result(self.path)
+        if data is not None:
+            self._main_unreadable = False
+            raw_version = data.get("config_version", 1)
+            config = self._config_from(data)
+            self.migrations.extend(migrate_config(config, raw_version))
+            return config
+        # Резервная копия: пишется перед каждой заменой конфига.
+        backup, _backup_status = self._read_json_result(
+            self.path.with_suffix(".json.bak"), attempts=2)
+        self._main_unreadable = status == "unreadable"
+        if backup is not None:
+            raw_version = backup.get("config_version", 1)
+            config = self._config_from(backup)
+            self.migrations.extend(migrate_config(config, raw_version))
+            return config
+        return Config()
+
     def save(self, config: Config) -> None:
         with self._lock:
             self._save_locked(config)
 
     def _save_locked(self, config: Config) -> None:
+        if self._main_unreadable:
+            raise OSError(
+                "config.json не читается (занят/недоступен) — сохранение отложено, "
+                "чтобы не потерять настройки"
+            )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if self.path.exists():
             try:
-                backup = self.path.with_suffix(".json.bak")
-                backup.write_bytes(self.path.read_bytes())
-            except OSError:
-                pass
+                raw = self.path.read_bytes()
+                # В .bak ротируем только валидный основной конфиг. Иначе после
+                # восстановления из резервной копии первый же save() затирал
+                # единственную хорошую копию битым main.
+                valid = isinstance(json.loads(raw.decode("utf-8")), dict)
+            except (OSError, UnicodeDecodeError, ValueError):
+                valid = False
+            if valid:
+                try:
+                    self.path.with_suffix(".json.bak").write_bytes(raw)
+                except OSError:
+                    pass
         temporary = self.path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
         # Сбрасываем на диск до замены: иначе читатель может увидеть пустой файл.
+        payload = seal_config_secrets(config.to_dict())
         with open(temporary, "w", encoding="utf-8", newline="") as stream:
-            stream.write(json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
+            stream.write(json.dumps(payload, ensure_ascii=False, indent=2))
             stream.flush()
             try:
                 os.fsync(stream.fileno())
@@ -423,6 +549,78 @@ def config_from_csharp(data: dict) -> Config:
         return Config()
 
 
+def migrate_config(config: Config, from_version: int | str | None = None) -> list[str]:
+    """Последовательно мигрировать старый конфиг до CURRENT_CONFIG_VERSION.
+
+    Возвращает список выполненных шагов (пусто — конфиг уже актуальный).
+    Миграции идемпотентны: безопасны при повторном вызове и после backup-load.
+    """
+    steps: list[str] = []
+    try:
+        version = int(from_version if from_version is not None else config.config_version)
+    except (TypeError, ValueError):
+        version = 1
+    version = max(version, 1)
+    version = min(version, CURRENT_CONFIG_VERSION)
+
+    if version < 2:
+        for name in ("best_presets", "fingerprint_presets", "hour_presets",
+                     "network_presets"):
+            if not isinstance(getattr(config, name, None), dict):
+                setattr(config, name, {})
+        if not isinstance(getattr(config, "scan_history", None), list):
+            config.scan_history = []
+        steps.append("1→2: словари сетевых профилей и история подборов")
+        version = 2
+    if version < 3:
+        targets = getattr(config, "targets", None)
+        if not isinstance(targets, list):
+            targets = [dict(item) for item in DEFAULT_TARGETS]
+            config.targets = targets
+        cleaned = []
+        for item in targets:
+            if isinstance(item, dict) and str(item.get("url") or "").strip():
+                cleaned.append({
+                    "name": str(item.get("name") or "цель"),
+                    "url": str(item.get("url") or ""),
+                    "kind": str(item.get("kind") or "http").lower(),
+                })
+        if cleaned:
+            config.targets = cleaned
+        if not isinstance(getattr(config, "presets", None), list):
+            config.presets = []
+        steps.append("2→3: проверка целей и списка пресетов")
+        version = 3
+    if version < 4:
+        if not isinstance(getattr(config, "servers", None), list):
+            config.servers = []
+        config.servers = [item for item in config.servers if isinstance(item, dict)]
+        if str(getattr(config, "vpn_provider", "auto")).lower() not in {
+            "auto", "xray", "incy", "custom"
+        }:
+            config.vpn_provider = "auto"
+        steps.append("3→4: универсальный VPN и список Xray-серверов")
+        version = 4
+    if version < 5:
+        for name in ("scan_stats", "xray_health"):
+            if not isinstance(getattr(config, name, None), dict):
+                setattr(config, name, {})
+        for name, default, low, high in (
+            ("xray_health_interval_minutes", 5, 1, 1440),
+            ("xray_subscription_interval_hours", 24, 1, 168),
+            ("refilter_update_interval_hours", 24, 1, 168),
+        ):
+            try:
+                value = int(getattr(config, name, default) or default)
+            except (TypeError, ValueError):
+                value = default
+            setattr(config, name, max(low, min(high, value)))
+        steps.append("4→5: здоровье Xray, история сканов по сети, расписание Re:filter/подписки")
+        version = 5
+    config.config_version = CURRENT_CONFIG_VERSION
+    return steps
+
+
 def normalize(config: Config) -> bool:
     """Привести конфиг к допустимым значениям (как C# ConfigStore.Normalize)."""
     changed = False
@@ -450,17 +648,31 @@ def normalize(config: Config) -> bool:
     clamp("speed_watch_minutes", 1, 1440, 10)
     clamp("window_width", 1000, 4000, 1180)
     clamp("window_height", 660, 3000, 780)
+    clamp("xray_health_interval_minutes", 1, 1440, 5)
+    clamp("xray_subscription_interval_hours", 1, 168, 24)
+    clamp("refilter_update_interval_hours", 1, 168, 24)
 
     # scan_candidates = 0 значит «все кандидаты» — допустимо; иначе 1..64.
-    candidates = int(config.scan_candidates or 0)
+    try:
+        candidates = int(config.scan_candidates or 0)
+    except (TypeError, ValueError):
+        candidates = 0
+        config.scan_candidates = 0
+        changed = True
     if candidates != 0 and not 1 <= candidates <= 64:
         config.scan_candidates = 64 if candidates > 64 else 1
         changed = True
 
     # Mtu = 0 значит «авто» — это допустимо; иначе 576..1500.
-    mtu = int(config.mtu or 0)
+    try:
+        mtu = int(config.mtu or 0)
+    except (TypeError, ValueError):
+        mtu = 0
     if mtu != 0 and (mtu < 576 or mtu > 1500):
         config.mtu = 576 if mtu < 576 else 1500
+        changed = True
+    elif config.mtu != mtu:
+        config.mtu = mtu
         changed = True
     # Порт вне диапазона — не «обрезаем», а возвращаем стандартный (как в C#).
     port = int(config.incy_port or 0)
@@ -480,8 +692,26 @@ def normalize(config: Config) -> bool:
     if config.browser_vpn_mode not in ("off", "selected", "all"):
         config.browser_vpn_mode = "off"
         changed = True
+    if not isinstance(getattr(config, "scan_stats", None), dict):
+        config.scan_stats = {}
+        changed = True
+    if not isinstance(getattr(config, "xray_health", None), dict):
+        config.xray_health = {}
+        changed = True
+    try:
+        budget = int(config.scan_budget_seconds)
+    except (TypeError, ValueError):
+        budget = 600
+    if budget < 60:
+        budget = 600
+    if budget != config.scan_budget_seconds:
+        config.scan_budget_seconds = budget
+        changed = True
     preset = str(config.preset or "")
     if "\\" in preset or "/" in preset or ".." in preset:
         config.preset = ""
+        changed = True
+    steps = migrate_config(config)
+    if steps:
         changed = True
     return changed

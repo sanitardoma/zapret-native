@@ -4,6 +4,7 @@ from __future__ import annotations
 import concurrent.futures
 import socket
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -11,6 +12,8 @@ from dataclasses import dataclass
 from typing import Any
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ZapretPy/0.1"
+_SSL_CONTEXTS: dict[str, ssl.SSLContext] = {}
+_SSL_LOCK = threading.Lock()
 
 
 @dataclass
@@ -24,13 +27,21 @@ class CheckResult:
 
 
 def _make_context(tls_mode: str) -> ssl.SSLContext:
+    """Общий SSLContext на режим: создание контекста ≈18 мс на каждый запрос."""
+    mode = tls_mode if tls_mode in {"12", "13"} else "auto"
+    with _SSL_LOCK:
+        cached = _SSL_CONTEXTS.get(mode)
+    if cached is not None:
+        return cached
     context = ssl.create_default_context()
-    if tls_mode == "12":
+    if mode == "12":
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.maximum_version = ssl.TLSVersion.TLSv1_2
-    elif tls_mode == "13":
+    elif mode == "13":
         context.minimum_version = ssl.TLSVersion.TLSv1_3
-    return context
+    with _SSL_LOCK:
+        # Два потока могли создать контекст одновременно — сохраняем один.
+        return _SSL_CONTEXTS.setdefault(mode, context)
 
 
 def _classify(error: BaseException) -> tuple[str, str]:
@@ -74,6 +85,10 @@ def check_http(name: str, url: str, timeout: float, tls_mode: str) -> CheckResul
         else:
             result.cause = "HTTP"
             result.error = f"код {error.code}"
+        try:
+            error.close()
+        except Exception:  # noqa: BLE001,S110 - закрытие ответа не критично
+            pass
     except Exception as error:  # noqa: BLE001 - причина важнее типа
         result.ms = int((time.perf_counter() - started) * 1000)
         result.cause, result.error = _classify(error)
@@ -103,23 +118,77 @@ def check_stun(name: str, host: str = "stun.l.google.com", port: int = 19302, ti
 
 
 def run_checks(
-    targets: list[dict[str, Any]], timeout: int, attempts: int, tls_mode: str
+    targets: list[dict[str, Any]], timeout: int, attempts: int, tls_mode: str,
+    cancel: threading.Event | None = None,
 ) -> list[CheckResult]:
+    def target_name(target: Any) -> str:
+        return str(target.get("name") or "?") if isinstance(target, dict) else "?"
+
     def one(target: dict[str, Any]) -> CheckResult:
+        if not isinstance(target, dict):
+            return CheckResult(name="?", cause="ошибка", error="некорректная цель проверки")
+        name = target_name(target)
         last: CheckResult | None = None
         for _ in range(max(1, attempts)):
-            if target.get("kind") == "stun":
-                last = check_stun(target["name"], target.get("host", "stun.l.google.com"))
-            else:
-                last = check_http(target["name"], target["url"], timeout, tls_mode)
+            if cancel is not None and cancel.is_set():
+                return CheckResult(name=name, cause="отменено", error="проверка отменена")
+            try:
+                if target.get("kind") == "stun":
+                    last = check_stun(name, str(target.get("host") or "stun.l.google.com"))
+                else:
+                    url = target.get("url")
+                    if not isinstance(url, str) or not url.strip():
+                        return CheckResult(name=name, cause="ошибка", error="не задан адрес цели")
+                    last = check_http(name, url, timeout, tls_mode)
+            except Exception as error:  # noqa: BLE001 - одна цель не должна ронять весь подбор
+                last = CheckResult(name=name, cause="ошибка", error=str(error))
             if last.ok:
                 return last
-        return last or CheckResult(name=target.get("name", "?"))
+        return last or CheckResult(name=name)
 
     if not targets:
         return []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
-        return list(pool.map(one, targets))
+    if cancel is not None and cancel.is_set():
+        return [CheckResult(name=target_name(target), cause="отменено",
+                            error="проверка отменена") for target in targets]
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(targets)))
+    if cancel is None:
+        with pool:
+            return list(pool.map(one, targets))
+    futures = {pool.submit(one, target): index for index, target in enumerate(targets)}
+    results: list[CheckResult | None] = [None] * len(targets)
+    pending = set(futures)
+    while pending:
+        if cancel.is_set():
+            for future in pending:
+                future.cancel()
+            # Не ждём заблокированные socket-вызовы: воркеры завершатся сами
+            # после таймаута, а UI уже получит отменённые цели.
+            pool.shutdown(wait=False, cancel_futures=True)
+            for future, index in futures.items():
+                if future.done() and not future.cancelled():
+                    try:
+                        results[index] = future.result()
+                    except Exception as error:  # noqa: BLE001
+                        results[index] = CheckResult(
+                            name=target_name(targets[index]), cause="ошибка", error=str(error))
+            for index, target in enumerate(targets):
+                if results[index] is None:
+                    results[index] = CheckResult(
+                        name=target_name(target), cause="отменено", error="проверка отменена")
+            return [item for item in results if item is not None]
+        done, pending = concurrent.futures.wait(
+            pending, timeout=0.1, return_when=concurrent.futures.FIRST_COMPLETED
+        )
+        for future in done:
+            index = futures[future]
+            try:
+                results[index] = future.result()
+            except Exception as error:  # noqa: BLE001
+                results[index] = CheckResult(
+                    name=target_name(targets[index]), cause="ошибка", error=str(error))
+    pool.shutdown(wait=True)
+    return [item for item in results if item is not None]
 
 
 @dataclass

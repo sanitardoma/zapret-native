@@ -345,6 +345,10 @@ def parse_stats(text) -> dict | None:
         value = _STAT_VALUE.search(match.group(2))
         if value is None:
             continue
+        # Считаем только inbound: при включённой статистике outbound те же
+        # байты пришли бы второй раз и VPN-скорость удвоилась.
+        if not name.startswith("inbound>>>"):
+            continue
         if name.endswith(">>>traffic>>>downlink"):
             total_in += int(value.group(1))
             found = True
@@ -352,6 +356,29 @@ def parse_stats(text) -> dict | None:
             total_out += int(value.group(1))
             found = True
     return _pair(total_in, total_out) if found else None
+
+
+def parse_outbound_stats(text) -> dict[str, dict[str, int]]:
+    """Разобрать счётчики по outbound-тегам: ``{"proxy": {"in", "out"}, ...}``.
+
+    Имена: ``outbound>>>proxy>>>traffic>>>downlink``. Нужны, чтобы показать,
+    сколько реально ушло через VPN (``proxy``), а сколько — напрямую (``direct``).
+    """
+    result: dict[str, dict[str, int]] = {}
+    for match in _STAT_ENTRY.finditer(str(text or "")):
+        parts = match.group(1).split(">>>")
+        if len(parts) != 4 or parts[0] != "outbound" or parts[2] != "traffic":
+            continue
+        value = _STAT_VALUE.search(match.group(2))
+        if value is None:
+            continue
+        direction = "in" if parts[3] == "downlink" else "out" if parts[3] == "uplink" else ""
+        if not direction:
+            continue
+        tag = parts[1]
+        entry = result.setdefault(tag, {"in": 0, "out": 0})
+        entry[direction] += int(value.group(1))
+    return result
 
 
 def _resolve_xray_exe(configured: str, pids) -> str:
@@ -369,20 +396,22 @@ def _resolve_xray_exe(configured: str, pids) -> str:
     return ""
 
 
-def _query_stats(exe: str, stats_port: int) -> tuple[dict | None, str]:
+def _query_stats(exe: str, stats_port: int) -> tuple[dict | None, str, dict]:
     """Спросить у Xray накопительные байты; отказ — причина, а не нули."""
     command = [exe, "api", "statsquery", f"--server=127.0.0.1:{int(stats_port)}",
                "-pattern", ""]
     try:
         completed = winproc.run_hidden(command, timeout=STATS_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
-        return None, REASON_NO_STATS
+        return None, REASON_NO_STATS, {}
     if completed.returncode != 0:
-        return None, REASON_NO_STATS
-    stats = parse_stats(_decode(completed.stdout))
+        return None, REASON_NO_STATS, {}
+    text = _decode(completed.stdout)
+    stats = parse_stats(text)
+    outbounds = parse_outbound_stats(text)
     if stats is None:
-        return None, REASON_NO_STATS
-    return stats, ""
+        return None, REASON_NO_STATS, outbounds
+    return stats, "", outbounds
 
 
 def _normalize_names(names) -> tuple[str, ...]:
@@ -407,18 +436,20 @@ def sample(xray_exe: str = "", stats_port: int = STATS_PORT,
         found = {}
     pids = list(found.get(XRAY_NAME, []))
     vpn = None
+    outbounds: dict[str, dict[str, int]] = {}
     exe = _resolve_xray_exe(str(xray_exe or ""), pids)
     if not exe:
         reason = REASON_NO_EXE
     elif not pids:
         reason = REASON_NOT_RUNNING
     else:
-        vpn, reason = _query_stats(exe, stats_port)
+        vpn, reason, outbounds = _query_stats(exe, stats_port)
     return {
         "vpn": vpn,
         "vpn_reason": reason,
         "zapret": _winws_io(found, names),
         "net": _net_bytes(),
+        "outbounds": outbounds,
     }
 
 
@@ -482,6 +513,7 @@ class Rates:
         self._zapret_measured = False
         self._vpn_available = False
         self._vpn_reason = REASON_NO_DATA
+        self._outbounds: dict[str, dict[str, float]] = {}
 
     @property
     def values(self) -> dict:
@@ -507,6 +539,11 @@ class Rates:
                 "in": float(self._direct["in"]),
                 "out": float(self._direct["out"]),
                 "estimate": True,
+            },
+            "outbounds": {
+                str(tag): {"in": float(value.get("in", 0.0)),
+                           "out": float(value.get("out", 0.0))}
+                for tag, value in self._outbounds.items()
             },
             "at": float(self._at),
         }
@@ -565,17 +602,27 @@ class Rates:
         zapret_before = previous.get("zapret")
         # Счётчик процесса на Windows сокеты не видит: пока он ни разу не
         # вырос — это «не измеряется», а не честный ноль.
-        if zapret_now is not None and zapret_before is not None:
+        if zapret_now is None or zapret_before is None:
+            # Процесс исчез/появился: старый EMA-хвост — не текущая скорость.
+            self._zapret = _pair(0.0, 0.0)
+            self._zapret_measured = False
+        else:
             delta_in = (int(zapret_now.get("in") or 0)
                         - int(zapret_before.get("in") or 0))
             delta_out = (int(zapret_now.get("out") or 0)
                          - int(zapret_before.get("out") or 0))
-            if delta_in > 0 or delta_out > 0:
-                self._zapret_measured = True
-            if interval > 0:
-                zapret_in = max(0.0, float(delta_in)) / interval
-                zapret_out = max(0.0, float(delta_out)) / interval
-        self._zapret = _smooth(self._zapret, zapret_in, zapret_out)
+            if delta_in < 0 or delta_out < 0:
+                # Счётчик уменьшился — winws2 перезапустился. Начинаем с
+                # новой базовой точки, а не показываем затухание старой.
+                self._zapret = _pair(0.0, 0.0)
+                self._zapret_measured = False
+            else:
+                if delta_in > 0 or delta_out > 0:
+                    self._zapret_measured = True
+                if interval > 0:
+                    zapret_in = max(0.0, float(delta_in)) / interval
+                    zapret_out = max(0.0, float(delta_out)) / interval
+                self._zapret = _smooth(self._zapret, zapret_in, zapret_out)
         net_now = current.get("net") or {}
         net_before = previous.get("net") or {}
         net_in = _rate(net_now.get("in"), net_before.get("in"), interval)
@@ -583,6 +630,21 @@ class Rates:
         # Остаток сети после прокси; отрицательное значение — шум округления.
         self._direct = _smooth(self._direct, max(0.0, net_in - vpn_in),
                                max(0.0, net_out - vpn_out))
+        current_outbounds = current.get("outbounds") or {}
+        previous_outbounds = previous.get("outbounds") or {}
+        outbounds: dict[str, dict[str, float]] = {}
+        if isinstance(current_outbounds, dict):
+            for tag, current_value in current_outbounds.items():
+                if not isinstance(current_value, dict):
+                    continue
+                previous_value = previous_outbounds.get(tag) if isinstance(
+                    previous_outbounds, dict) else {}
+                previous_value = previous_value if isinstance(previous_value, dict) else {}
+                outbounds[str(tag)] = {
+                    "in": _rate(current_value.get("in"), previous_value.get("in"), interval),
+                    "out": _rate(current_value.get("out"), previous_value.get("out"), interval),
+                }
+        self._outbounds = outbounds
         return self.snapshot()
 
 
