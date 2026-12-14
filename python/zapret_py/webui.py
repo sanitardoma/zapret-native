@@ -1842,6 +1842,27 @@ class Api:
             state.journal.warn("Xray: " + str(result.get("error")))
         return self._render()
 
+    def act_xray_use(self, name: str) -> dict[str, Any]:
+        """Выбрать сервер кликом по строке; работающий Xray перезапустить."""
+        state = self.state
+        target = next((item for item in state.config.servers
+                       if str(item.get("name") or "") == str(name)), None)
+        if target is None:
+            return {}
+        state.config.xray_server = str(name)
+        state.save()
+        state._cache.pop("vpn_info", None)
+        if state.xray.running:
+            state.xray.stop()
+            ok, error = state.xray.start()
+            if ok:
+                state.journal.info("Xray переключён на «" + str(name) + "»")
+            else:
+                state.journal.error("Xray: " + error)
+        else:
+            state.journal.info("Xray: выбран сервер «" + str(name) + "»")
+        return self._render()
+
     def act_xray_clear(self) -> dict[str, Any]:
         self.state.xray.stop()
         self.state.config.servers = []

@@ -333,9 +333,12 @@ def _xray_servers(state, names: list[str]) -> str:
             k.dot("on" if on else "off")
             + k.el(
                 f'<span class="vpn-row__name">{k.esc(name)}</span>'
-                f'<span class="inline-note">{"выбран" if on else "в списке"}</span>',
+                f'<span class="inline-note">{"выбран" if on else "нажмите, чтобы выбрать"}</span>',
                 cls="vpn-row__meta"),
-            cls="vpn-row"))
+            cls="vpn-row is-clickable",
+            tag="button",
+            a=k.act("xray_use", name),
+            extra='type="button"'))
     return k.el("".join(rows), extra='id="vpn-list"')
 
 
@@ -364,8 +367,7 @@ def _xray_card(state) -> str:
                                 a=k.act("xray_toggle")))
     else:
         buttons.append(k.button("Скачать ядро", a=k.act("xray_download")))
-    if names:
-        buttons.append(k.button("Сменить сервер", a=k.act("cfg_pick", "xray_server")))
+    # Список серверов ниже кликабельный: отдельная кнопка «Сменить сервер» не нужна.
 
     return k.card(
         '<h3 class="card__title">Свой VPN (Xray)</h3>',

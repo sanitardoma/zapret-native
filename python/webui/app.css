@@ -53,3 +53,35 @@
 .palette-list + .inline-note {
   margin-top: var(--space-2);
 }
+
+/* Строка сервера Xray — это <button>: убираем вид кнопки, оставляем строку списка. */
+.vpn-row.is-clickable {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vpn-row.is-clickable:hover {
+  background: var(--surface-2);
+}
+
+.vpn-row.is-clickable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.vpn-row.is-clickable .vpn-row__meta {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}

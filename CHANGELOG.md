@@ -1,3 +1,17 @@
+## 4.7.2
+- **Xray: поддержка reality и xhttp.** `parse_link` терял `pbk`, `sid`, `spx`,
+  `fp`, `alpn`, `mode`, `flow`, а `build_config` не создавал `realitySettings`
+  и `xhttpSettings` — VLESS-ссылки с `security=reality`/`type=xhttp` не работали.
+  Теперь собираются reality (publicKey/shortId/spiderX/fingerprint), TLS с
+  fingerprint и alpn, xhttp (path/host/mode) и `flow=xtls-rprx-vision`.
+- Добавлены тесты `test_xray_config.py` (reality, xhttp, ws+tls, tls, plain).
+- Проверено на 23 личных VLESS-ссылках: все проходят `xray -test`, 21 реально
+  подключается (лучшие 350–450 мс); два xhttp-хоста отвечают HTTP 400 на запрос —
+  это сторона провайдера, транспорт настроен верно.
+- Сервер Xray теперь выбирается кликом по строке списка (раньше — только кнопкой
+  «Сменить сервер» по кругу); работающий Xray перезапускается на новом сервере.
+- Тесты: **311 passed**; C# 4.7.2 для единой нумерации.
+
 ## 4.7.1
 - **Починены мёртвые фильтры на «Профилях»**: чипы «Все / Видео / Голос / Игры /
   Нужен VPN» имели только `data-filter`, а обработчика не было — клик ничего не

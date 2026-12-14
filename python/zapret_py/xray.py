@@ -26,16 +26,45 @@ def _b64(text: str) -> str:
 
 
 def _stream(network: str, security: str, host: str, path: str = "",
-            sni: str = "", service: str = "") -> dict:
-    stream: dict = {"network": network or "tcp"}
-    if security == "tls":
+            sni: str = "", service: str = "", *, fp: str = "", pbk: str = "",
+            sid: str = "", spx: str = "", alpn: str = "",
+            mode: str = "", header_type: str = "") -> dict:
+    """streamSettings для Xray, включая reality/xhttp (раньше они терялись)."""
+    network = (network or "tcp").lower()
+    stream: dict = {"network": network}
+    if security == "reality":
+        reality = {
+            "serverName": sni or host,
+            "fingerprint": fp or "chrome",
+            "publicKey": pbk,
+            "shortId": sid or "",
+        }
+        if spx:
+            reality["spiderX"] = spx
+        stream["security"] = "reality"
+        stream["realitySettings"] = reality
+    elif security == "tls":
+        tls: dict = {"serverName": sni or host}
+        if fp:
+            tls["fingerprint"] = fp
+        if alpn:
+            tls["alpn"] = [item for item in alpn.replace(" ", "").split(",") if item]
         stream["security"] = "tls"
-        stream["tlsSettings"] = {"serverName": sni or host}
+        stream["tlsSettings"] = tls
     if network == "ws":
         headers = {"Host": host} if host else {}
         stream["wsSettings"] = {"path": path or "/", "headers": headers}
+    elif network == "xhttp":
+        xhttp: dict = {"path": path or "/"}
+        if host or sni:
+            xhttp["host"] = host or sni
+        if mode:
+            xhttp["mode"] = mode
+        stream["xhttpSettings"] = xhttp
     elif network == "grpc":
         stream["grpcSettings"] = {"serviceName": service or path or ""}
+    elif network == "http" and header_type == "http":
+        stream["httpSettings"] = {"path": path or "/", "host": [host] if host else []}
     return stream
 
 
@@ -71,12 +100,20 @@ def parse_link(link: str) -> dict | None:
         return {"name": name, "link": raw, "protocol": "vless", "host": parsed.hostname or "",
                 "port": int(parsed.port or 443), "uuid": unquote(parsed.username or ""),
                 "network": network, "security": security, "sni": sni, "path": path,
-                "host_header": host_header, "flow": query.get("flow", [""])[0]}
+                "host_header": host_header, "flow": query.get("flow", [""])[0],
+                "fp": query.get("fp", [""])[0], "pbk": query.get("pbk", [""])[0],
+                "sid": query.get("sid", [""])[0], "spx": query.get("spx", [""])[0],
+                "alpn": query.get("alpn", [""])[0], "mode": query.get("mode", [""])[0],
+                "header_type": query.get("headerType", [""])[0]}
     if parsed.scheme == "trojan":
         return {"name": name, "link": raw, "protocol": "trojan", "host": parsed.hostname or "",
                 "port": int(parsed.port or 443), "password": unquote(parsed.username or ""),
                 "network": network, "security": security or "tls", "sni": sni, "path": path,
-                "host_header": host_header}
+                "host_header": host_header,
+                "fp": query.get("fp", [""])[0], "pbk": query.get("pbk", [""])[0],
+                "sid": query.get("sid", [""])[0], "spx": query.get("spx", [""])[0],
+                "alpn": query.get("alpn", [""])[0], "mode": query.get("mode", [""])[0],
+                "header_type": query.get("headerType", [""])[0]}
     # Shadowsocks: SIP002 или base64(method:password@host:port)
     if parsed.username and parsed.hostname:
         credentials = _b64(parsed.username)
@@ -126,14 +163,22 @@ def build_config(server: dict, port: int = DEFAULT_PORT) -> dict:
     host = str(server.get("host") or "")
     server_port = int(server.get("port") or 443)
     protocol = str(server.get("protocol") or "vless")
-    stream = _stream(str(server.get("network") or "tcp"), str(server.get("security") or ""),
-                     str(server.get("host_header") or server.get("sni") or host),
-                     str(server.get("path") or ""), str(server.get("sni") or ""),
-                     str(server.get("path") or ""))
+    stream = _stream(
+        str(server.get("network") or "tcp"), str(server.get("security") or ""),
+        str(server.get("host_header") or server.get("sni") or host),
+        str(server.get("path") or ""), str(server.get("sni") or ""),
+        str(server.get("path") or ""),
+        fp=str(server.get("fp") or ""), pbk=str(server.get("pbk") or ""),
+        sid=str(server.get("sid") or ""), spx=str(server.get("spx") or ""),
+        alpn=str(server.get("alpn") or ""), mode=str(server.get("mode") or ""),
+        header_type=str(server.get("header_type") or ""))
     if protocol == "vless":
+        user: dict = {"id": server.get("uuid", ""), "encryption": "none"}
+        flow = str(server.get("flow") or "")
+        if flow:
+            user["flow"] = flow
         outbound = {"protocol": "vless", "settings": {"vnext": [{
-            "address": host, "port": server_port,
-            "users": [{"id": server.get("uuid", ""), "encryption": "none"}]}]},
+            "address": host, "port": server_port, "users": [user]}]},
             "streamSettings": stream}
     elif protocol == "vmess":
         outbound = {"protocol": "vmess", "settings": {"vnext": [{
